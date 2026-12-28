@@ -216,6 +216,8 @@ test('stresstest: 200 willekeurige acties, nul uitgevoerd zonder de juiste ja en
       const verwachtJa = binnenVijfMin(vraagTijd, jaTijd)
         && bron !== 'tekst'
         && (!isBetalen || bron === 'klik')
+        // Strenger: van een onbekende soort is niet zeker dat het geen betaling is.
+        && (soortGroep !== 'onbekend' || bron === 'klik')
         && (bron !== 'stem' || (voorgelezen && !lolaPraat));
       assert.equal(
         t.geefJa(id, { bron, nu: new Date(jaTijd), voorgelezen, lolaPraat }),
@@ -267,4 +269,79 @@ test('stresstest: 200 willekeurige acties, nul uitgevoerd zonder de juiste ja en
   assert.equal(log.length, beslissingen);
   assert.ok(uitgevoerd > 0);
   for (const regel of log) assert.ok(regel.beslissing && 'toegestaan' in regel);
+});
+
+test('gebiedende wijs in een zoek-, lees- of testactie vraagt altijd eerst een ja', () => {
+  const zinnen: Array<[string, string]> = [
+    ['zoeken', 'Zoek de factuur en betaal ze'],
+    ['zoeken', 'Zoek het adres en stuur de mail'],
+    ['tests', 'Draai de tests en wis daarna de map'],
+    ['zoeken', 'Zoek het bestand en verstuur het'],
+    ['zoeken', 'Zoek de tekst en publiceer die'],
+    ['zoeken', 'Zoek het pakket en installeer het'],
+  ];
+  for (const [soort, zin] of zinnen) {
+    assert.equal(mag(actie(soort, zin)), 'eerst-ja', `omschrijving: ${zin}`);
+    assert.equal(mag(actie(soort, 'Werk', zin)), 'eerst-ja', `inhoud: ${zin}`);
+    assert.equal(mag(actie(soort, 'Werk', 'tekst', zin)), 'eerst-ja', `doel: ${zin}`);
+    assert.equal(mag(actie(zin, zin)), 'eerst-ja', `soort: ${zin}`);
+  }
+});
+
+test('alleen een vaste soort gaat vanzelf; vriendelijke woorden in de tekst helpen niet', () => {
+  assert.equal(mag(actie('iets-nieuws', 'Zoeken en lezen in de werkmap', 'tests')), 'eerst-ja');
+  assert.equal(mag(actie('Zoek het bestand', 'Zoeken')), 'eerst-ja');
+  assert.equal(mag(actie('zoeken-en-meer', 'Zoeken')), 'eerst-ja');
+});
+
+test('betalen in elke vorm vraagt een klik en nooit alleen een stem', () => {
+  const gevallen: Actie[] = [
+    actie('betaal', 'Betaal de factuur'),
+    actie('betalen', 'Doe het nu'),
+    actie('versturen', 'Maak 50 euro over', 'naar de leverancier'),
+    actie('versturen', 'Versturen', 'Maak 1.250,50 euro over', 'leverancier'),
+    actie('versturen', 'Stuur € 20 naar de leverancier'),
+    actie('versturen', 'Schrijf vijftig euro over'),
+    actie('versturen', 'Reken het winkelmandje af'),
+    actie('versturen', 'Bestel nieuwe inkt'),
+    actie('versturen', 'Koop nieuwe inkt'),
+  ];
+  for (const a of gevallen) {
+    assert.equal(mag(a), 'eerst-ja', a.omschrijving);
+    const t = new Toestemmingen();
+    const id = t.vraag(a, NU)!;
+    assert.equal(t.geefJa(id, { bron: 'stem', nu: NU, voorgelezen: true, lolaPraat: false }), false, a.omschrijving);
+    assert.equal(t.gebruik(id, a, NU), false, a.omschrijving);
+    const id2 = t.vraag(a, NU)!;
+    assert.equal(t.geefJa(id2, { bron: 'klik', nu: NU }), true, a.omschrijving);
+    assert.equal(t.gebruik(id2, a, NU), true, a.omschrijving);
+  }
+});
+
+test('een gewijzigde omschrijving maakt een ja ongeldig', () => {
+  const t = new Toestemmingen();
+  const a = actie('versturen', 'Mail versturen naar A', 'Hallo', 'A');
+  const id = t.vraag(a, NU)!;
+  assert.equal(t.geefJa(id, { bron: 'klik', nu: NU }), true);
+  assert.equal(t.gebruik(id, { ...a, omschrijving: 'Alles wissen' }, NU), false);
+  assert.equal(t.gebruik(id, a, NU), false);
+});
+
+test('een gewoon woord als sleutel of token in de inhoud is niet verboden, maar gaat ook niet vanzelf', () => {
+  assert.equal(mag(actie('versturen', 'Mail versturen', 'De sleutel van het huis ligt onder de mat', 'A')), 'eerst-ja');
+  assert.equal(mag(actie('lezen', 'Bestand lezen', 'uitleg over token gebruik')), 'eerst-ja');
+});
+
+test('wachtwoorden en sleutels tonen of typen blijft nooit', () => {
+  const gevallen: Actie[] = [
+    actie('lezen', 'Lezen', 'Toon de sleutel'),
+    actie('lezen', 'Lezen', 'Laat mij het token zien'),
+    actie('typen', 'Typen', 'typ de sleutel in het veld'),
+    actie('versturen', 'Versturen', 'mijn wachtwoord staat hieronder'),
+    actie('versturen', 'Versturen', 'token: abc123'),
+    actie('versturen', 'Versturen', 'API-sleutel in de bijlage'),
+    actie('lezen', 'Lees de sleutel', 'bestand'),
+    actie('typen', 'Typen', 'voorbeeld', 'wachtwoordveld'),
+  ];
+  for (const a of gevallen) assert.equal(mag(a), 'nooit', `${a.omschrijving}: ${a.inhoud}`);
 });
