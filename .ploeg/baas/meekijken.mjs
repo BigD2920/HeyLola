@@ -1,5 +1,5 @@
 // Meekijkvenster: leest alleen, verandert niets. Sluiten mag altijd, de AI's werken dan gewoon door.
-import { existsSync, openSync, readSync, closeSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, openSync, readSync, closeSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 const hier = import.meta.dirname, js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const c = (n, t) => `\x1b[${n}m${t}\x1b[0m`;
 const wat = { read: "leest", write: "schrijft", edit: "past aan", glob: "zoekt bestanden", grep: "zoekt in de code", bash: "voert uit", todowrite: "maakt een plan", list: "bekijkt de map" };
@@ -56,4 +56,5 @@ function toon() {
   if (pauze.length) uit.push(c("90", `  Even op pauze (gratis limiet): ${pauze.join(", ")}`));
   process.stdout.write("\x1b[2J\x1b[3J\x1b[H" + uit.join("\n") + "\n");
 }
-if (process.argv[2] === "1x") toon(); else { const veilig = () => { try { toon(); } catch { /* bestand net in gebruik, volgende keer */ } }; veilig(); setInterval(veilig, 3000); }
+if (process.argv[2] === "1x") toon(); else { writeFileSync(`${hier}\\meekijken.pid`, String(process.pid)); const veilig = () => { try { if (readFileSync(`${hier}\\meekijken.pid`, "utf8") !== String(process.pid)) process.exit(0); // er is een nieuwer venster, dit sluit vanzelf
+     toon(); } catch { /* bestand net in gebruik, volgende keer */ } }; veilig(); setInterval(veilig, 3000); }
