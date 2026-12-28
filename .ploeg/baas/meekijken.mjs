@@ -25,6 +25,7 @@ function fase(t) {
   if (t.stand === "nakijken") return [75, "gebouwd en getest, wordt nagekeken"];
   if (t.stand?.startsWith("terug")) return [55, "verbetert na controle"];
   if (t.stand === "wacht op nakijker") return [75, "gebouwd en getest, wacht op nakijker"];
+  if ((t.stand === "bezig" || t.hervat) && existsSync(`${hier}\\werk\\${t.hervat ?? t.sessie}\\.ploeg\\klaar.md`)) return [60, "gebouwd, wordt getest"];
   if (t.stand === "bezig") return [25, "wordt gebouwd"];
   if (t.stand === "VASTGELOPEN") return [25, "vastgelopen, manager nodig"];
   if (t.hervat) return [25, "deels gebouwd, wacht op een vrije AI"];
