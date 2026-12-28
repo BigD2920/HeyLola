@@ -70,3 +70,40 @@ test('voorlezen verwijdert markdown, code en links en vangt lege tekst op', () =
   assert.equal(leeg.meerOpScherm, false);
   assert.match(leeg.melding ?? '', /niets om voor te lezen/);
 });
+
+test('voorlezen behoudt mintekens, bereiken en koppeltekens', () => {
+  assert.equal(voorlezen('Het is -5 graden.').tekst, 'Het is -5 graden.');
+  assert.equal(voorlezen('-5 graden vannacht.').tekst, '-5 graden vannacht.');
+  assert.equal(voorlezen('Dat kost 10-15 euro.').tekst, 'Dat kost 10-15 euro.');
+  assert.equal(voorlezen('Stuur een e-mail.').tekst, 'Stuur een e-mail.');
+});
+
+test('een afbeelding telt niet als extra zin', () => {
+  const r = voorlezen('![foto](https://example.com/a.png) Tekst');
+  assert.equal(r.tekst, 'foto Tekst');
+  assert.equal(r.meerOpScherm, false);
+});
+
+test('code zonder afsluiting en webadressen worden niet voorgelezen', () => {
+  const code = voorlezen('Kijk hier.\n```js\nconst x = 1;\nconsole.log(x);');
+  assert.equal(code.tekst, 'Kijk hier.');
+  assert.equal(code.meerOpScherm, true);
+  assert.equal(voorlezen('Kijk op www.voorbeeld.be/pad voor meer.').tekst, 'Kijk op voor meer.');
+});
+
+test('elk punt van een lijst telt als een zin', () => {
+  for (const teken of ['- ', '* ', '1. ', '']) {
+    const r = voorlezen(['Melk', 'Brood', 'Eieren', 'Kaas', 'Boter', 'Jam'].map((p) => teken + p).join('\n'));
+    assert.equal(r.tekst, 'Melk. Brood. Eieren', JSON.stringify(teken));
+    assert.equal(r.meerOpScherm, true);
+  }
+});
+
+test('geslacht komt alleen uit nagekeken namen', () => {
+  const van = (name: string, lang = 'nl-NL') =>
+    nederlandseStemmen([{ name, lang, localService: true, voiceURI: name }])[0].geslacht;
+  assert.equal(van('Microsoft Arnaud Online (Natural) - Dutch (Belgium)', 'nl-BE'), 'man');
+  for (const n of ['Microsoft Maarten', 'Microsoft Frank', 'Microsoft Bart', 'Xander']) assert.equal(van(n), 'man', n);
+  for (const n of ['Microsoft Dena', 'Microsoft Fenna', 'Microsoft Colette', 'Ellen', 'Claire (Enhanced)']) assert.equal(van(n), 'vrouw', n);
+  for (const n of ['Microsoft Zira', 'Jeroen', 'Lotte', 'Google Nederlands']) assert.equal(van(n), 'onbekend', n);
+});
