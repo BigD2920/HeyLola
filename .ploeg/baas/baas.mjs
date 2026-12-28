@@ -52,7 +52,7 @@ const vinger = (map) => createHash("sha1").update(gewijzigd(map).map((f) => f + 
 // Zonder venster en zonder vragen: wat niet in regels.json is toegelaten, wordt door het programma zelf geweigerd.
 const bin = { kilocode: `${process.env.APPDATA}\\npm\\node_modules\\@kilocode\\cli\\node_modules\\@kilocode\\cli-windows-x64\\bin\\kilo.exe`, opencode: `${process.env.APPDATA}\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe` };
 const sessies = new Map(), STIL = 4 * 60_000, VAST = /gratis limiet op|Free model usage limit reached|Free usage limit|Kilo Gateway is unavailable|stond te lang stil|temporarily rate-limited|sign up for free|need to sign up/;
-const rust = (lid, min) => { for (const l of min === 20 ? ploeg().filter((x) => x.agent === lid.agent) : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + min * 60_000); }; // de gratis limiet geldt per programma voor al zijn modellen samen
+const rust = (lid, min) => { for (const l of min === 20 ? ploeg().filter((x) => x.agent === lid.agent) : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + (min === 20 ? 10 : min) * 60_000); }; // de gratis limiet geldt per programma voor al zijn modellen samen
 const ocLimiet = (vanaf) => { try { return readFileSync(`${process.env.USERPROFILE}\\.local\\share\\opencode\\log\\opencode.log`, "utf8").slice(-60_000).split("\n").some((r) => /Free usage limit reached/.test(r) && Date.parse(/timestamp=(\S+)/.exec(r)?.[1]) > vanaf); } catch { return false; } };
 // Een nakijker mag enkel zijn opdracht lezen, verder niets. Zo kost een beurt een paar stappen in plaats van dertig.
 const KIJKREGELS = JSON.stringify({ permission: { "*": "deny", read: { "*": "deny", "*opdracht.md": "allow" }, edit: "deny", glob: "deny", grep: "deny", list: "deny", bash: "deny", task: "deny", webfetch: "deny", websearch: "deny", external_directory: "deny" } });
@@ -69,7 +69,7 @@ function laat(id, tekst, minuten = 50) {
       if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"], { windowsHide: true }); }
     }, 15_000);
     k.on("error", (e) => { clearInterval(kijk); klaar({ code: 1, uit: String(e) }); });
-    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op" || /Free model usage limit reached|Free usage limit/.test(uit.slice(-6000))) { rust(s.lid, 20); log(`${s.lid.agent}: gratis limiet op, hele programma 20 minuten rust`); } else if (/Kilo Gateway is unavailable/.test(uit.slice(-6000))) rust(s.lid, 3); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
+    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op" || /Free model usage limit reached|Free usage limit/.test(uit.slice(-6000))) { rust(s.lid, 20); log(`${s.lid.agent}: gratis limiet op, hele programma 10 minuten rust`); } else if (/Kilo Gateway is unavailable/.test(uit.slice(-6000))) rust(s.lid, 3); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
       if (!reden && n < 6 && /Another Kilo account operation is running/.test(uit.slice(-3000))) return void slaap(4000 + Math.random() * 12_000).then(() => keer(n + 1)).then(klaar); // twee Kilo's tegelijk: even wachten en opnieuw
       klaar({ code: code ?? 1, uit: `${uit}\n${reden}` }); });
   });
@@ -320,6 +320,8 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   for (const [id, taak] of open) {
     if (ext[id]) { pak(id, taak, { id: ext[id], agent: "extern", model: ext[id], familie: ext[id] }); continue; }
     if (taak.extra && [...lopend].some((i) => i !== id && !ext[i])) continue; // de gratis limieten gaan eerst naar nakijken en echte stappen
+    const wachtend = Object.entries(staat.taken).filter(([i, t]) => t.stand === "nakijken" && ![...bezig.values()].includes(`nakijken ${i}`)).length;
+    if (wachtend && ploeg().filter((l) => !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id)).length <= wachtend * 2) continue; // nakijken gaat voor op nieuw bouwen, met reserve voor een tweede nakijker
     if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
     const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
     const lid = zelf || vrij(); if (!lid) continue;

@@ -27,7 +27,7 @@ function Teken {
   $duur = if ($oud -lt 60) { "$($oud - $oud % 5) s" } elseif ($oud -lt 5400) { "$([int]($oud / 60)) min" } else { "$([int]($oud / 3600)) uur" }
   $k = '#4CC38A'
   if ($dood) { $t = 'STAAT STIL. Herstart vanzelf binnen 5 minuten.'; $k = '#E5534B' }
-  elseif ($s.wacht) { $t = "Wacht: $($s.wacht)"; $k = '#E0A84A' }
+  elseif ($s.wacht) { $t = "Wacht, geen fout: $($s.wacht). Gaat vanzelf door."; $k = '#E0A84A' }
   elseif ($oud -gt 600) { $t = "Al $duur geen actie"; $k = '#E5534B' }
   else { $t = "$($s.bezig) AI's bezig, laatste actie $duur geleden" }
   if ($s.accu -ge 0 -and $s.accu -lt 30) { $t += "`nBatterij $($s.accu)%, laadt niet" }

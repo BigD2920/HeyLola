@@ -15,11 +15,11 @@ const pids = ps("Get-CimInstance Win32_Process -Filter \"name='node.exe'\" | ? {
 let oud = Infinity; try { oud = (Date.now() - statSync(`${hier}\\verslag.md`).mtimeMs) / 60_000; } catch { /* nog geen verslag */ }
 if (pids.length === 1 && oud < 10) process.exit(0);
 const vorige = js("bewaker.json", { keren: [] }).keren.filter((t) => Date.now() - t < 3600_000);
-if (vorige.length >= 6) { log("al 6 keer herstart in een uur, ik wacht even"); process.exit(0); }
+if (vorige.length >= 6 && Date.now() - Math.max(...vorige) < 9 * 60_000) process.exit(0); // crasht hij telkens, dan om de tien minuten opnieuw proberen, nooit opgeven
 log(pids.length > 1 ? `${pids.length} bazen tegelijk, ik hou er een over` : pids.length ? `baas reageert al ${Math.round(oud)} minuten niet, herstart` : "baas draaide niet, herstart");
 for (const p of pids) spawnSync("taskkill", ["/PID", p, "/T", "/F"], { windowsHide: true });
 // alleen de losse helpers van de vorige baas, herkenbaar aan hun vaste opdracht
-for (const p of ps("Get-CimInstance Win32_Process | ? {$_.Name -in 'kilo.exe','opencode.exe' -and $_.CommandLine -match 'Lees .ploeg/opdracht.md en voer het helemaal uit'} | % ProcessId").split(/\s+/).filter(Boolean)) spawnSync("taskkill", ["/PID", p, "/T", "/F"], { windowsHide: true });
+for (const p of ps("Get-CimInstance Win32_Process | ? {$_.Name -in 'kilo.exe','opencode.exe' -and $_.CommandLine -match 'Lees .ploeg/opdracht.md'} | % ProcessId").split(/\s+/).filter(Boolean)) spawnSync("taskkill", ["/PID", p, "/T", "/F"], { windowsHide: true });
 writeFileSync(`${hier}\\bewaker.json`, JSON.stringify({ keren: [...vorige, Date.now()] }));
 los(`Start-Process node -ArgumentList 'baas.mjs' -WorkingDirectory '${hier}' -WindowStyle Hidden -RedirectStandardError '${hier}\\baas.err'`); // verborgen console, zodat de hulpjes geen vensters openen
 if (!ps("Get-CimInstance Win32_Process -Filter \"name='powershell.exe'\" | ? {$_.CommandLine -match 'File .*wakker.ps1'} | % ProcessId")) los(`Start-Process powershell -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${hier}\\..\\wakker.ps1' -WindowStyle Hidden`);
