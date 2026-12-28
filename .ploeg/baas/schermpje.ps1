@@ -31,6 +31,7 @@ function Teken {
   elseif ($oud -gt 600) { $t = "Al $duur geen actie"; $k = '#E5534B' }
   else { $t = "$($s.bezig) AI's bezig, laatste actie $duur geleden" }
   if ($s.accu -ge 0 -and $s.accu -lt 30) { $t += "`nBatterij $($s.accu)%, laadt niet" }
+  if ($s.manager) { $t += "`nManager: $($s.manager)" }
   $sleutel = "$t|$($s.pct)|$($s.klaar)|$($script:groot)|" + ($(if ($script:groot) { ($s.stappen | ForEach-Object { "$($_.p)$($_.zin)$($_.wie)" }) -join ';' })) + $s.rust
   if ($sleutel -eq $script:vorig) { return }; $script:vorig = $sleutel
   $d.Kop.Text = "Hey Lola   $($s.klaar) van $($s.totaal) klaar"; $d.Pct.Text = "$($s.pct)%"; $d.Balk.Width = [Math]::Max(10, 274 * $s.pct / 100); $d.Balk.Background = & $kleur $k; $d.Leven.Text = $t

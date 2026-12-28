@@ -23,7 +23,10 @@ export function schrijfStatus(staat, ploeg) {
   let laatste = 0; try { for (const f of readdirSync(`${hier}\\logs`)) laatste = Math.max(laatste, statSync(`${hier}\\logs\\${f}`).mtimeMs); } catch { /* nog geen logs */ }
   const pauze = Object.entries(staat.pauze ?? {}).filter(([id, v]) => v > nu && ploeg.some((l) => l.id === id)), bezig = (staat.nu ?? []).length;
   const extra = Object.entries(taken).filter(([, t]) => t.extra), a = js("accu.json", null);
-  const uit = { tijd: nu, laatste, pct: top._pct, klaar: stappen.filter((x) => x.p === 100).length, totaal: stappen.length, bezig, ais: ploeg.length,
+  // Claude raakt claude.nu aan bij elke controle. Blijft dat 90 minuten uit, dan is de gratis AI met de beste punten manager.
+  let claude = 0; try { claude = statSync(`${hier}\\claude.nu`).mtimeMs; } catch { /* nooit geweest */ }
+  const best = [...ploeg].sort((a, b) => (staat.punten?.[b.id] ?? 0) - (staat.punten?.[a.id] ?? 0))[0]?.id ?? "ploegbaas";
+  const uit = { manager: nu - claude < 90 * 60_000 ? "Claude" : `${best} (invaller)`, tijd: nu, laatste, pct: top._pct, klaar: stappen.filter((x) => x.p === 100).length, totaal: stappen.length, bezig, ais: ploeg.length,
     wacht: pauze.length === ploeg.length ? `alle gratis limieten zijn even op, verder om ${uur(Math.min(...pauze.map(([, v]) => v)))}` : "", rust: pauze.length,
     accu: a && !a.laadt && nu - a.tijd < 900_000 ? a.pct : -1, fouten: `${extra.filter(([id]) => st[id]?.stand === "klaar").length} van ${extra.length}`, stappen };
   writeFileSync(`${hier}\\status.tmp`, JSON.stringify(uit)); renameSync(`${hier}\\status.tmp`, `${hier}\\status.json`);

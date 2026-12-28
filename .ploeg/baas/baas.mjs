@@ -245,7 +245,7 @@ async function voegSamen(taakId, taak, map, bestanden, bouwer, na) {
 }
 
 async function raad(taakId, taak, niet) { // de interim-manager schrijft geen code, alleen een betere aanpak
-  const lid = vrij([niet]) , t = staat.taken[taakId]; if (!lid) return;
+  const lid = vrij([niet]) /* de vrije AI met de meeste punten: dezelfde als in het schermpje */ , t = staat.taken[taakId]; if (!lid) return;
   bezig.set(lid.id, `manager ${taakId}`);
   try {
     const s = await start(lid, `manager-${taakId}`, `Interim-manager: ${taak.naam}`, `Je bent interim-manager. Lees .ploeg/skills/manager/SKILL.md (vooral deel 5, 6 en 7), .ploeg/taken/${taakId}.md en de code die erbij hoort. Deze taak mislukte al ${Math.floor(t.pogingen)} keer. Laatste redenen: <<<${(t.les ?? "").slice(0, 2500)}>>> Zoek de echte oorzaak. Wijzig geen code. Schrijf alleen .ploeg/klaar.md: eerst de oorzaak in twee zinnen, daarna hoogstens 10 genummerde stappen die een zwakke AI zonder vragen kan volgen, met bestandsnamen en de testen die moeten slagen. Maak de taak niet kleiner en zwak geen test af. Stel geen vragen.`, "ploeg/samen");
@@ -255,7 +255,7 @@ async function raad(taakId, taak, niet) { // de interim-manager schrijft geen co
   } finally { bezig.delete(lid.id); bewaar(); }
 }
 async function doe(taakId, taak, lid) {
-  { const t = staat.taken[taakId]; if (t?.les && t.pogingen >= 6 && Math.floor(t.pogingen) - (t.raad ?? 0) >= 3) await raad(taakId, taak, lid.familie); }
+  { const t = staat.taken[taakId]; if (t?.les && t.pogingen >= 4 && Math.floor(t.pogingen) - (t.raad ?? 0) >= 3) await raad(taakId, taak, lid.familie); }
   const bestaand = lid.agent === "extern" ? await buiten(taakId, lid.id) : hervat(taakId, lid);
   if (lid.agent === "extern" && !bestaand) return;
   const t = (staat.taken[taakId] ??= { stand: "klaargezet", pogingen: 0 });
@@ -290,7 +290,7 @@ async function doe(taakId, taak, lid) {
       t.fout = fout.join("\n"); t.stand = `terug, ronde ${ronde + 1}`; bewaar();
       if (lid.agent === "extern") { t.les = t.fout; t.hervat = s; t.stand = "klaargezet"; const e = js("extern.json", {}); delete e[taakId]; writeFileSync(`${hier}\\extern.json`, JSON.stringify(e)); return; } // een gewone AI werkt de punten af
       const nu = vinger(map);
-      if (ronde >= RONDES || (ronde && nu === gelijk)) { punt(lid.id, -2); t.les = t.fout; t.stand = t.pogingen >= KANSEN ? "VASTGELOPEN" : "klaargezet"; await sluit(s); return; }
+      if (ronde >= RONDES || (ronde && nu === gelijk)) { punt(lid.id, -2); t.les = t.fout; t.stand = "klaargezet"; if (t.pogingen >= KANSEN) { t.pogingen = 4; t.raad = 0; log(`${taakId}: al ${KANSEN} pogingen, de invaller-manager herziet de aanpak`); } await sluit(s); return; }
       gelijk = nu; rmSync(`${map}\\.ploeg\\klaar.md`, { force: true });
       await stuur(s, `De ploegbaas keurde je werk nog niet goed. Los dit echt op, zonder tests af te zwakken, en schrijf daarna opnieuw .ploeg/klaar.md:\n${fout.map((x, i) => `${i + 1}. ${x}`).join("\n")}`);
       await slaap(8000);
