@@ -100,9 +100,16 @@ function tekstOfLeeg(waarde: unknown): string | null {
   return typeof waarde === 'string' && waarde.trim().length > 0 ? waarde : null;
 }
 
+/** Een AI heeft een naam: spaties, hoofdletters en onzichtbare tekens maken er geen andere van. */
+function naamOfLeeg(waarde: unknown): string | null {
+  if (typeof waarde !== 'string') return null;
+  const naam = waarde.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return naam || null;
+}
+
 function controleerVeld(naam: string, waarde: unknown): Error | null {
   if (waarde === undefined || waarde === null) return null;
-  if (typeof waarde !== 'string' || waarde.trim().length === 0) {
+  if ((naam === 'bewijs' ? tekstOfLeeg(waarde) : naamOfLeeg(waarde)) === null) {
     return new Error(`${naam} moet een niet-lege tekst of null zijn.`);
   }
   return null;
@@ -150,7 +157,7 @@ export class Taken {
       try {
         this.db.exec('ROLLBACK');
       } catch {
-        return undefined as T;
+        // De eerste fout zegt wat er misging; een mislukte ROLLBACK mag die niet verbergen.
       }
       throw fout;
     }
@@ -164,12 +171,12 @@ export class Taken {
 
   private pasStandToe(rij: Rij, nieuweStand: TaakStand, opties: ZetOpties, actor = 'systeem', reden = 'overgang'): Uitkomst {
     const weiger = (melding: string): Uitkomst => {
-      this.log(rij.id, rij.stand, nieuweStand, actor, 'GEWEIGERD', melding);
+      this.log(rij.id, rij.stand, String(nieuweStand), actor, 'GEWEIGERD', melding);
       return { ok: false, fout: new Error(melding) };
     };
 
     if (!STANDEN.includes(nieuweStand)) return weiger(`Onbekende stand: ${String(nieuweStand)}`);
-    if (!OVERGANGEN[rij.stand].includes(nieuweStand)) {
+    if (!OVERGANGEN[rij.stand]?.includes(nieuweStand)) {
       return weiger(`Overgang van ${rij.stand} naar ${nieuweStand} is niet toegelaten.`);
     }
     for (const [naam, waarde] of [
@@ -181,11 +188,19 @@ export class Taken {
       if (fout) return weiger(fout.message);
     }
 
-    let uitvoerder = opties.uitvoerder !== undefined ? tekstOfLeeg(opties.uitvoerder) : rij.uitvoerder;
-    let nakijker = opties.nakijker !== undefined ? tekstOfLeeg(opties.nakijker) : rij.nakijker;
+    let uitvoerder = opties.uitvoerder !== undefined ? naamOfLeeg(opties.uitvoerder) : naamOfLeeg(rij.uitvoerder);
+    let nakijker = opties.nakijker !== undefined ? naamOfLeeg(opties.nakijker) : naamOfLeeg(rij.nakijker);
     let bewijs = opties.bewijs !== undefined ? tekstOfLeeg(opties.bewijs) : rij.bewijs;
     let pogingen = rij.pogingen;
     let herkansingen = rij.herkansingen;
+
+    // Wie bouwt of bouwde staat vast, anders kan de bouwer een andere naam invullen en zichzelf nakijken.
+    // Ook na de vraag om een ja: die ja gold voor deze uitvoerder.
+    const vast = rij.stand === 'bezig' || rij.stand === 'nakijken'
+      || (rij.stand === 'wacht-op-ja' && naamOfLeeg(rij.uitvoerder) !== null);
+    if (vast && nieuweStand !== 'klaargezet' && uitvoerder !== naamOfLeeg(rij.uitvoerder)) {
+      return weiger(`De uitvoerder kan niet meer wijzigen vanuit ${rij.stand}.`);
+    }
 
     if (rij.stand === 'mislukt' && nieuweStand === 'klaargezet') {
       if (herkansingen >= MAX_HERKANSINGEN) {
@@ -215,7 +230,9 @@ export class Taken {
     if (uitvoerder && nakijker && uitvoerder === nakijker) {
       return weiger('De nakijker mag nooit gelijk zijn aan de uitvoerder.');
     }
+    if (nieuweStand === 'bezig' && !uitvoerder) return weiger('Een taak kan niet bezig zonder uitvoerder.');
     if (nieuweStand === 'klaar') {
+      if (!uitvoerder) return weiger('Een taak kan niet klaar zonder bekende uitvoerder.');
       if (!nakijker) return weiger('Een taak kan niet klaar zonder nakijker.');
       if (!bewijs) return weiger('Een taak kan niet klaar zonder bewijs.');
     }
@@ -259,8 +276,8 @@ export class Taken {
     const rij: Rij = {
       id,
       opdracht: tekst,
-      uitvoerder: tekstOfLeeg(opties.uitvoerder),
-      nakijker: tekstOfLeeg(opties.nakijker),
+      uitvoerder: naamOfLeeg(opties.uitvoerder),
+      nakijker: naamOfLeeg(opties.nakijker),
       stand,
       pogingen: 0,
       herkansingen: 0,
@@ -275,7 +292,10 @@ export class Taken {
       ).run(id, rij.opdracht, rij.uitvoerder, rij.nakijker, 'klaargezet', 0, 0, gemaakt, gemaakt, rij.bewijs);
       this.log(id, null, 'klaargezet', 'systeem', 'AANGEMAAKT', 'taak aangemaakt');
       if (stand === 'klaargezet') return { ok: true, taak: alsTaak(rij) };
-      return this.pasStandToe(rij, stand, opties, 'systeem', 'taak aangemaakt in gevraagde stand');
+      const uitkomst = this.pasStandToe({ ...rij, stand: 'klaargezet' }, stand, opties, 'systeem', 'taak aangemaakt in gevraagde stand');
+      // Geweigerd: geen spooktaak achterlaten die iemand kan oppakken. Het logboek blijft wel.
+      if (!uitkomst.ok) this.db.prepare('DELETE FROM taken WHERE id = ?').run(id);
+      return uitkomst;
     });
     if (!uitkomst.ok) throw uitkomst.fout;
     return uitkomst.taak;
@@ -297,11 +317,11 @@ export class Taken {
     }
     if (filter.uitvoerder !== undefined) {
       voorwaarden.push('uitvoerder IS ?');
-      waarden.push(filter.uitvoerder);
+      waarden.push(naamOfLeeg(filter.uitvoerder));
     }
     if (filter.nakijker !== undefined) {
       voorwaarden.push('nakijker IS ?');
-      waarden.push(filter.nakijker);
+      waarden.push(naamOfLeeg(filter.nakijker));
     }
     const where = voorwaarden.length ? `WHERE ${voorwaarden.join(' AND ')}` : '';
     const rijen = this.db.prepare(`SELECT * FROM taken ${where} ORDER BY rowid ASC`).all(...waarden) as unknown as Rij[];
@@ -309,11 +329,11 @@ export class Taken {
   }
 
   zet(id: string, nieuweStand: TaakStand, opties: ZetOpties = {}): Taak {
-    const actor = tekstOfLeeg(opties.uitvoerder) ?? tekstOfLeeg(opties.nakijker) ?? 'systeem';
+    const actor = naamOfLeeg(opties.uitvoerder) ?? naamOfLeeg(opties.nakijker) ?? 'systeem';
     const uitkomst = this.transactie<Uitkomst>(() => {
       const rij = this.db.prepare('SELECT * FROM taken WHERE id = ?').get(id) as Rij | undefined;
       if (!rij) {
-        this.log(id, null, nieuweStand, actor, 'GEWEIGERD', 'Taak niet gevonden.');
+        this.log(id, null, String(nieuweStand), actor, 'GEWEIGERD', 'Taak niet gevonden.');
         return { ok: false, fout: new Error(`Taak niet gevonden: ${id}`) };
       }
       return this.pasStandToe(rij, nieuweStand, opties, actor);
@@ -323,19 +343,18 @@ export class Taken {
   }
 
   neemVolgende(uitvoerder: string): Taak | null {
-    const naam = tekstOfLeeg(uitvoerder);
+    const naam = naamOfLeeg(uitvoerder);
     if (!naam) throw new Error('Een uitvoerder heeft een naam nodig.');
-    return this.transactie<Taak | null>(() => {
-      const beschikbaar =
-        (this.db.prepare(
-          "SELECT * FROM taken WHERE stand = 'klaargezet' AND (uitvoerder IS NULL OR uitvoerder != ?) ORDER BY rowid ASC LIMIT 1"
-        ).get(naam) as Rij | undefined) ??
-        (this.db.prepare("SELECT * FROM taken WHERE stand = 'klaargezet' ORDER BY rowid ASC LIMIT 1").get() as Rij | undefined);
-      if (!beschikbaar) return null;
-      const uitkomst = this.pasStandToe(beschikbaar, 'bezig', { uitvoerder: naam }, naam, 'taak opgepakt');
-      if (!uitkomst.ok) throw uitkomst.fout;
-      return uitkomst.taak;
+    const uitkomst = this.transactie<Uitkomst | null>(() => {
+      // Eerst taken op eigen naam, dan vrije taken, dan pas die van een ander, zodat niets blijft liggen.
+      const beschikbaar = this.db.prepare(
+        "SELECT * FROM taken WHERE stand = 'klaargezet' ORDER BY CASE WHEN uitvoerder = ? THEN 0 WHEN uitvoerder IS NULL THEN 1 ELSE 2 END, rowid ASC LIMIT 1"
+      ).get(naam) as Rij | undefined;
+      return beschikbaar ? this.pasStandToe(beschikbaar, 'bezig', { uitvoerder: naam }, naam, 'taak opgepakt') : null;
     });
+    if (!uitkomst) return null;
+    if (!uitkomst.ok) throw uitkomst.fout;
+    return uitkomst.taak;
   }
 
   herstelNaStart(): Taak[] {

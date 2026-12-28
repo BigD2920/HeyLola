@@ -249,3 +249,57 @@ test('20 taken met 3 uitvoerders: niets dubbel en niets kwijt', () => {
   assert.ok(taken.lijst({ uitvoerder: 'opencode' }).length > 0);
   assert.equal(logboek(db).filter((r) => r.besluit === 'TOEGESTAAN' && r.naar === 'bezig').length, 20);
 });
+
+test('de bouwer kan zichzelf niet goedkeuren door de uitvoerder te wisselen', () => {
+  const { db, taken } = nieuw();
+  const t = taken.maak('zelf goedkeuren');
+  taken.zet(t.id, 'bezig', { uitvoerder: 'kilo' });
+  assert.throws(() => taken.zet(t.id, 'nakijken', { uitvoerder: 'ander', nakijker: 'kilo' }), /uitvoerder/);
+  taken.zet(t.id, 'nakijken');
+  assert.throws(() => taken.zet(t.id, 'klaar', { uitvoerder: 'ander', nakijker: 'kilo', bewijs: 'ok' }), /uitvoerder/);
+  assert.throws(() => taken.zet(t.id, 'klaar', { uitvoerder: null, nakijker: 'kilo', bewijs: 'ok' }), /uitvoerder/);
+  assert.equal(taken.haal(t.id)?.stand, 'nakijken');
+  assert.equal(taken.haal(t.id)?.uitvoerder, 'kilo');
+  assert.equal(logboek(db).filter((r) => r.besluit === 'GEWEIGERD').length, 3);
+});
+
+test('bezig en klaar kunnen niet zonder bekende uitvoerder', () => {
+  const { db, taken } = nieuw();
+  const t = taken.maak('wie bouwt dit');
+  assert.throws(() => taken.zet(t.id, 'bezig'), /uitvoerder/);
+  taken.zet(t.id, 'wacht-op-ja');
+  assert.throws(() => taken.zet(t.id, 'bezig'), /uitvoerder/);
+  // Een oude rij zonder uitvoerder mag ook niet klaar worden.
+  db.prepare("UPDATE taken SET stand = 'nakijken' WHERE id = ?").run(t.id);
+  assert.throws(() => taken.zet(t.id, 'klaar', { nakijker: 'kilo', bewijs: 'ok' }), /uitvoerder/);
+  assert.throws(() => taken.zet(t.id, 'klaar', { uitvoerder: 'ander', nakijker: 'kilo', bewijs: 'ok' }), /uitvoerder/);
+});
+
+test('spaties en hoofdletters maken geen andere AI', () => {
+  const { taken } = nieuw();
+  const t = taken.maak('naam');
+  assert.equal(taken.zet(t.id, 'bezig', { uitvoerder: ' Kilo ' }).uitvoerder, 'kilo');
+  assert.throws(() => taken.zet(t.id, 'nakijken', { nakijker: 'KILO' }), /uitvoerder/);
+  assert.throws(() => taken.zet(t.id, 'nakijken', { nakijker: 'kilo ' }), /uitvoerder/);
+  assert.equal(taken.zet(t.id, 'nakijken', { uitvoerder: 'Kilo', nakijker: 'OpenCode' }).nakijker, 'opencode');
+  assert.equal(taken.lijst({ uitvoerder: 'KILO ' }).length, 1);
+});
+
+test('de echte fout blijft zichtbaar als ROLLBACK zelf ook faalt', () => {
+  const { db, taken } = nieuw();
+  const nep = new Proxy(db, {
+    get(doel, naam) {
+      if (naam === 'exec') return (sql: string) => {
+        if (sql === 'ROLLBACK') { doel.exec(sql); throw new Error('rollback faalt'); }
+        return doel.exec(sql);
+      };
+      if (naam === 'prepare') return (sql: string) => {
+        if (sql.startsWith('INSERT INTO taken ')) throw new Error('schijf vol');
+        return doel.prepare(sql);
+      };
+      return Reflect.get(doel, naam, doel);
+    },
+  });
+  assert.throws(() => new Taken(nep).maak('mislukt'), /schijf vol/);
+  assert.equal(taken.lijst().length, 0);
+});
