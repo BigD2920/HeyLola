@@ -1,6 +1,7 @@
 // Ploegbaas voor Hey Lola: deelt taken uit in Orchestrator, controleert zelf, laat een andere AI-familie nakijken,
 // voegt goed werk samen in ploeg/samen en pusht. Mergen naar main doet hij nooit. Stand: staat.json, verslag: verslag.md
 import { freemem } from "node:os";
+import { schrijfStatus } from "./status.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -120,6 +121,7 @@ function hervat(taakId, lid) {
   return id;
 }
 async function controleer(map, taak) {
+  { const mb = git(map, "merge-base", "HEAD", "ploeg/samen").stdout.trim(); if (mb && mb !== git(map, "rev-parse", "HEAD").stdout.trim()) git(map, "reset", "-q", mb); } // een AI die zelf commit: terug naar gewoon gewijzigd werk
   const fout = [], bestanden = gewijzigd(map);
   if (!bestanden.length) return { fout: ["Er is nog niets gemaakt."], bestanden, leeg: true };
   const vreemd = bestanden.filter((f) => !taak.mag.some((m) => new RegExp(m).test(f)));
@@ -147,6 +149,30 @@ const punt = (id, n) => (staat.punten[id] = (staat.punten[id] ?? 0) + n);
 function gezegd(uit) { // laatste tekst van de AI die met GOED of AANPASSEN begint
   let t = ""; for (const r of uit.split("\n")) try { const p = JSON.parse(r).part; if (p?.type === "text" && /^\W*(GOED|AANPASSEN)\b/.test(p.text)) t = p.text.trim(); } catch { /* halve regel */ } return t;
 }
+// Alles staat in de vraag. Vroeger zochten nakijkers zelf alles op: 20 tot 40 stappen per beurt, en dan was de gratis limiet op voor er een oordeel was.
+function nakijkVraag(taakId, map) {
+  const lees = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }, taal = (f) => gewijzigd(map).includes(f);
+  const code = gewijzigd(map).map((f) => `=== BESTAND ${f}${git(map, "cat-file", "-e", `HEAD:${f}`).status === 0 ? ` (bestond al, dit is het verschil)\n${git(map, "diff", "HEAD", "--", f).stdout}` : ` (nieuw)\n${lees(`${map}\\${f}`)}`}`).join("\n\n"); void taal;
+  const plan = lees(`${map}\\.ploeg\\BOUWPLAN.md`), nr = /^(?:x-)?(\d+)/.exec(taakId)?.[1], stap = nr ? new RegExp(`^#+[^\\n]*\\b${nr}\\b[^\\n]*\\n[\\s\\S]*?(?=^#+ |$(?![\\s\\S]))`, "m").exec(plan)?.[0] ?? "" : "", skill = lees(`${map}\\.ploeg\\skill.md`).slice(0, 3000);
+  return `Je bent een strenge nakijker. Een andere AI maakte deze code. ALLES wat je nodig hebt staat in dit bestand: open geen andere bestanden en voer geen opdrachten uit. Lint, alle tests en de build zijn net automatisch gedraaid en slaagden.
+
+Denk de code regel na regel door. Zoek echte fouten: iets uit de taak dat ontbreekt, een test die de echte code niet raakt, een onveilig gat, een geval dat stukgaat. Kleine smaakpunten tellen niet.
+
+Antwoord meteen in gewone tekst, schrijf geen bestand:
+- regel 1 is precies GOED of AANPASSEN;
+- dan minstens twee en hoogstens 8 genummerde punten met bestand, functie en bewijs: bij AANPASSEN de fouten met een invoer die misgaat, bij GOED welke gevallen je narekende en waarom ze kloppen;${skill ? "\n- een eigen regel SKILL GOED of SKILL NEE over de gedeelde uitleg onderaan (GOED alleen als ze klopt en een andere AI helpt);" : ""}
+- een laatste regel, eerlijk en niet naar boven afgerond: SCORES {"code-correctheid":0,"code-kwaliteit":0,"code-veiligheid":0,"tests-dekking":0,"tests-kwaliteit":0,"sterkte":"een zin","verbeterpunt":"een zin","bewijs":"welke functies je narekende"} met elk getal van 0 tot 100.
+
+######## DE TAAK
+${lees(`${map}\\.ploeg\\taken\\${taakId}.md`)}
+
+######## DEEL VAN HET BOUWPLAN
+${stap.slice(0, 5000)}
+
+######## DE CODE
+${code.slice(0, 70_000)}
+${skill ? `\n######## GEDEELDE UITLEG\n${skill}` : ""}`;
+}
 async function kijkNa(taakId, taak, bouwer, map) {
   for (let k = 0; k < 12; k++) {
     let lid; while (!(lid = vrij([bouwer.familie]))) await slaap(30_000);
@@ -158,12 +184,12 @@ async function kijkNa(taakId, taak, bouwer, map) {
       const c = git(map, "commit-tree", t, "-p", "HEAD", "-m", `nakijken ${taakId}`).stdout.trim();
       git(map, "reset", "-q"); git(repo, "branch", tak, c);
       const s = await start(lid, `nakijken-${taakId}`, `Nakijken: ${taak.naam}`,
-        `Je bent een strenge nakijker. Een andere AI maakte de laatste commit. Lees .ploeg/taken/${taakId}.md, de stap in .ploeg/BOUWPLAN.md en de gewijzigde bestanden: ${gewijzigd(map).join(", ")} (git diff HEAD~1). Zoek echte fouten: iets uit de taak dat ontbreekt, een test die de echte code niet raakt, een onveilig gat, een geval dat stukgaat. Draai de tests. Toegelaten opdrachten: npm test, npm run lint, npm run build, npx tsx --test <bestand>, git status, git diff. Al de rest (ook echo, tsc, node -e, tsx --eval) wordt geweigerd, probeer het niet en redeneer dan vanuit de code. Wijzig geen code. Schrijf alleen .ploeg/oordeel.md: regel 1 is precies GOED of AANPASSEN, daarna hoogstens 8 genummerde punten met bestand, regel en bewijs. Kleine smaakpunten tellen niet. ${existsSync(`${map}\\.ploeg\\skill.md`) ? `Beoordeel ook deze gedeelde uitleg en schrijf SKILL GOED of SKILL NEE op een eigen regel (GOED alleen als ze klopt en een andere AI helpt): <<<${readFileSync(`${map}\\.ploeg\\skill.md`, "utf8").slice(0, 3000)}>>> ` : ""}Sluit af met één regel, eerlijk en zonder afronding naar boven: SCORES {"code-correctheid":0,"code-kwaliteit":0,"code-veiligheid":0,"tests-dekking":0,"tests-kwaliteit":0,"sterkte":"één zin","verbeterpunt":"één zin","bewijs":"welke bestanden en welke testuitkomst"} met elk getal van 0 tot 100. Stel geen vragen.`, tak);
-      if (!s) { staat.pauze[lid.id] = Date.now() + 30 * 60_000; continue; }
+        nakijkVraag(taakId, map), tak);
+      if (!s) { log(`nakijken ${taakId} startte niet`); await slaap(60_000); continue; }
       const r = await wacht(s);
       const o = `${wortel}\\${s}\\.ploeg\\oordeel.md`;
-      if (!existsSync(o) && !gezegd(r.uit) && !VAST.test(r.uit.slice(-3000))) { await stuur(s, "Schrijf nu .ploeg/oordeel.md zoals gevraagd."); await slaap(5000); await wacht(s, 10); }
-      const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : gezegd(r.uit);
+      if (!existsSync(o) && !gezegd(r.uit) && !VAST.test(r.uit.slice(-3000))) { await stuur(s, "Antwoord nu meteen in tekst. Regel 1 is precies GOED of AANPASSEN, daarna je punten en de regel SCORES {...}. Gebruik geen hulpmiddelen."); await slaap(5000); await wacht(s, 10); }
+      const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : gezegd((await wacht(s)).uit) || gezegd(r.uit);
       await sluit(s);
       if (/^\W*(GOED|AANPASSEN)/i.test(tekst)) {
         let laag = false;
@@ -271,6 +297,7 @@ async function doe(taakId, taak, lid) {
   finally { bezig.delete(lid.id); bewaar(); }
 }
 
+setInterval(() => { try { schrijfStatus({ ...staat, nu: [...bezig] }, ploeg()); } catch (e) { writeFileSync(`${hier}\\status.fout`, String(e.stack)); } }, 5000).unref();
 const lopend = new Set(); let laatsteTakken;
 const bord = (id, aan) => git(repo, "push", "-q", "origin", aan ? `+ploeg/samen:refs/heads/ploeg/bezig/${id}` : `:refs/heads/ploeg/bezig/${id}`); // zo zien online programma's wat bezet is
 const pak = (id, taak, lid) => { lopend.add(id); bord(id, true); doe(id, taak, lid).finally(() => { lopend.delete(id); bord(id, false); }); };
@@ -290,6 +317,7 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   const ext = js("extern.json", {});
   for (const [id, taak] of open) {
     if (ext[id]) { pak(id, taak, { id: ext[id], agent: "extern", model: ext[id], familie: ext[id] }); continue; }
+    if (taak.extra && (Object.values(staat.taken).some((t) => t.stand === "nakijken") || [...lopend].some((i) => i !== id && taken[i]?.extra))) continue; // de gratis limieten gaan eerst naar nakijken en echte stappen
     if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
     const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
     const lid = zelf || vrij(); if (!lid) continue;
