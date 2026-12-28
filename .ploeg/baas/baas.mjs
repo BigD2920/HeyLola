@@ -61,7 +61,7 @@ function laat(id, tekst, minuten = 50) {
   const stil = id.startsWith("nakijken-") ? 3 * 60_000 : STIL;
   const keer = (n) => new Promise((klaar) => {
     const begin = Date.now(); let uit = "", laatst = begin, reden = "";
-    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), id.startsWith("nakijken-") ? "Lees .ploeg/opdracht.md helemaal en antwoord dan meteen in tekst met je oordeel. Je hebt geen andere hulpmiddelen." : "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json`, ...(id.startsWith("nakijken-") ? { KILO_CONFIG_CONTENT: KIJKREGELS, OPENCODE_CONFIG_CONTENT: KIJKREGELS } : {}) } });
+    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), id.startsWith("nakijken-") ? "De bijlage opdracht.md bevat de vraag en alle code. Antwoord meteen in gewone tekst met je oordeel: regel 1 is precies GOED of AANPASSEN. Je hebt geen hulpmiddelen, dus roep er geen aan." : "Lees .ploeg/opdracht.md en voer het helemaal uit.", ...(id.startsWith("nakijken-") ? ["-f", `${s.map}\\.ploeg\\opdracht.md`] : [])], { cwd: s.map, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json`, ...(id.startsWith("nakijken-") ? { KILO_CONFIG_CONTENT: KIJKREGELS, OPENCODE_CONFIG_CONTENT: KIJKREGELS } : {}) } });
     const lees = (d) => { laatst = Date.now(); uit = (uit + d).slice(-200_000); appendFileSync(`${hier}\\logs\\${id}.log`, d); s.ses ??= /"sessionID":"(ses_\w+)"/.exec(uit)?.[1]; };
     k.stdout.on("data", lees); k.stderr.on("data", lees);
     const kijk = setInterval(() => {
@@ -176,8 +176,10 @@ ${code.slice(0, 70_000)}
 ${skill ? `\n######## GEDEELDE UITLEG\n${skill}` : ""}`;
 }
 async function kijkNa(taakId, taak, bouwer, map) {
+  const keur = `${hier}\\oordelen\\manager-${taakId}.md`; // een manager (Claude, Antigravity) die zelf nakeek, legt hier zijn oordeel met de vingerafdruk van de code. Klopt die niet meer, dan telt het niet.
+  const vanManager = () => { try { const o = readFileSync(keur, "utf8"), [, wie, v] = /^MANAGER (\S+) VINGER (\w+)/.exec(o) ?? []; if (v !== vinger(map)) return null; log(`${taakId}: oordeel van manager ${wie}`); const tekst = o.split("\n").slice(1).join("\n").trim(); return { lid: { id: wie, model: wie, familie: wie }, goed: /^\W*GOED/i.test(tekst), tekst }; } catch { return null; } };
   for (let k = 0; k < 12; k++) {
-    let lid; while (!(lid = vrij([bouwer.familie]))) await slaap(30_000);
+    let lid; for (;;) { const m = vanManager(); if (m) return m; if ((lid = vrij([bouwer.familie]))) break; await slaap(15_000); }
     bezig.set(lid.id, `nakijken ${taakId}`);
     try {
       const tak = `ploeg/nakijken-${taakId}-${Date.now().toString(36).slice(-4)}`; // momentopname: de nakijker werkt in een eigen kopie
@@ -191,7 +193,12 @@ async function kijkNa(taakId, taak, bouwer, map) {
       const r = await wacht(s);
       const o = `${wortel}\\${s}\\.ploeg\\oordeel.md`;
       if (!existsSync(o) && !gezegd(r.uit) && !VAST.test(r.uit.slice(-3000))) { await stuur(s, "Antwoord nu meteen in tekst. Regel 1 is precies GOED of AANPASSEN, daarna je punten en de regel SCORES {...}. Gebruik geen hulpmiddelen."); await slaap(5000); await wacht(s, 10); }
-      const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : gezegd((await wacht(s)).uit) || gezegd(r.uit);
+      let tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : gezegd((await wacht(s)).uit) || gezegd(r.uit);
+      { // sommige modellen denken eerst hardop: zoek de regel met het oordeel. Staan beide oordelen er, dan telt AANPASSEN.
+        const regels = tekst.split("\n"), is = (w) => regels.findIndex((x) => new RegExp("^\\W*(?:regel 1\\W*(?:is\\W*)?)?" + w + "\\b(?!\\s*(?:of|/))", "i").test(x));
+        const af = is("AANPASSEN"), ok = is("GOED"), bij = af >= 0 ? af : ok;
+        if (bij >= 0) tekst = [af >= 0 ? "AANPASSEN" : "GOED", regels[bij].replace(/^\W*(?:regel 1\W*(?:is\W*)?)?(?:GOED|AANPASSEN)/i, ""), ...regels.slice(bij + 1)].join("\n").trim();
+      }
       await sluit(s);
       if (/^\W*(GOED|AANPASSEN)/i.test(tekst)) {
         let laag = false;
