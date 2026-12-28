@@ -17,7 +17,7 @@ import type {
   WorkflowStep,
 } from '../src/types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
 const DB_PATH = path.join(DATA_DIR, 'lola.db');
 const MEMORY_MD_PATH = path.join(DATA_DIR, 'memory.md');
 const AUDIT_LOG_PATH = path.join(DATA_DIR, 'audit.log');
@@ -164,7 +164,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   pauseMs: 1200,
   wakeWordEnabled: false,
   ttsEnabled: true,
-  citrepBackground: true,
+  citrepBackground: false,
   autostart: false,
   language: 'nl-BE',
   activeProject: 'Persoonlijk',
@@ -199,10 +199,6 @@ export const DEFAULT_SETTINGS: LolaSettings = {
 
 function nowIso(): string {
   return new Date().toISOString();
-}
-
-function daysAgoIso(days: number): string {
-  return new Date(Date.now() - days * 86400_000).toISOString();
 }
 
 export function appendAudit(action: string, actor: string, outcome: string, detail: string) {
@@ -256,6 +252,23 @@ export function setKillSwitch(active: boolean) {
   appendAudit('kill_switch', 'gebruiker', active ? 'GEACTIVEERD' : 'HERSTELD', active ? 'Alle acties geblokkeerd via NOODSTOP' : 'Werkplek opnieuw ingeschakeld');
 }
 
+/** Gratis modellen, nagekeken op 28-12-2026. Namen veranderen vaak: aanpassen kan in Instellingen > AI's. */
+const DEFAULT_PROVIDERS: Array<[string, string, string, string, string, number]> = [
+  ['Google AI Studio', 'gemini-helium', 'gemini', 'lola-fast', 'GEMINI_API_KEY', 200],
+  ['Groq', 'openai/gpt-oss-120b', 'gpt-oss', 'lola-fast', 'GROQ_API_KEY', 200],
+  ['OpenRouter :free', 'z-ai/glm-5.3:free', 'glm', 'lola-long', 'OPENROUTER_API_KEY', 40],
+  ['OpenRouter :free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'nemotron', 'lola-long', 'OPENROUTER_API_KEY', 40],
+  ['OpenRouter :free', 'google/gemma-4-31b-it:free', 'gemma', 'lola-fast', 'OPENROUTER_API_KEY', 40],
+];
+
+function insertDefaultProviders() {
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO usage (provider, model, family, alias, env_key, enabled, requests_today, tokens_today, daily_limit, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, 1, 0, 0, ?, 'beschikbaar', ?)`
+  );
+  for (const p of DEFAULT_PROVIDERS) insert.run(...p, nowIso());
+}
+
 function seedIfEmpty() {
   const countRow = db.prepare('SELECT COUNT(*) as c FROM usage').get() as { c: number };
   if (countRow.c > 0) return;
@@ -266,7 +279,6 @@ function seedIfEmpty() {
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(
     JSON.stringify(DEFAULT_SETTINGS)
   );
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_citrep_round', ?)").run(daysAgoIso(0.2));
 
   // Seed default session
   const sessionId = 'sessie-welkom';
@@ -278,92 +290,14 @@ function seedIfEmpty() {
     ts
   );
 
+  const welcome =
+    'Hoi! Ik ben Lola. Stel een snelle vraag, laat de denktank vergelijken, of geef groot werk door. Mailen, betalen of verwijderen kan ik nog niet: ik maak alleen het concept.';
   db.prepare(
     `INSERT INTO messages (session_id, role, content, short_content, route_type, source_model, tokens_in, tokens_out, latency_ms, thumb, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    sessionId,
-    'assistant',
-    'Hoi! Ik ben Lola, jouw persoonlijke spraakwerkplek. Zeg of typ wat je nodig hebt: een snelle vraag, een denktank-vergelijking met 3 AI-invalshoeken, of groot werk via de manager-stoelen.\n\nRisicovolle acties zoals mails versturen of instellingen aanpassen voer ik nooit uit zonder jouw klik op Goed.',
-    'Hoi! Ik ben Lola. Stel een snelle vraag, start een denktank-vergelijking, of geef groot werk door via de manager-stoelen. Voor riskante acties wacht ik altijd op jouw klik.',
-    'simple',
-    'gemini-helium',
-    0,
-    42,
-    180,
-    0,
-    ts
-  );
+     VALUES (?, 'assistant', ?, ?, NULL, NULL, 0, 0, 0, 0, ?)`
+  ).run(sessionId, welcome, welcome, ts);
 
-  // Seed free AI provider pool
-  const providers = [
-    ['Google AI Studio', 'gemini-helium', 'gemini', 'lola-fast', 'GEMINI_API_KEY', 1, 14, 6240, 1500, 'beschikbaar'],
-    ['Groq', 'llama-3.3-70b-versatile', 'llama', 'lola-fast', 'GROQ_API_KEY', 1, 9, 4120, 1000, 'beschikbaar'],
-    ['OpenRouter :free', 'qwen-2.5-72b:free', 'qwen', 'lola-long', 'OPENROUTER_API_KEY', 1, 6, 3890, 200, 'beschikbaar'],
-    ['OpenRouter :free', 'deepseek-r1:free', 'deepseek', 'lola-long', 'OPENROUTER_API_KEY', 1, 5, 2940, 200, 'beschikbaar'],
-    ['OpenRouter :free', 'mistral-small-3.1:free', 'mistral', 'lola-fast', 'OPENROUTER_API_KEY', 1, 2, 810, 200, 'beschikbaar'],
-  ];
-  const insertUsage = db.prepare(
-    `INSERT INTO usage (provider, model, family, alias, env_key, enabled, requests_today, tokens_today, daily_limit, status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  for (const p of providers) {
-    insertUsage.run(...p, ts);
-  }
-
-  // Seed Citrep scores (demonstrating full weighted scoring, N/B for <5 judgements on mistral-small, and realistic jury bias warnings)
-  const insertScore = db.prepare(
-    `INSERT INTO scores (candidate_model, judge_model, judge_family, task_type, score, calibration_ok, jury_weight, hard_facts_score, latency_ms, failed, user_thumb, reason, answer_excerpt, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  const seedScores: Array<[string, string, string, string, number, number, number, number, number, number, number, string, string, number]> = [
-    // gemini-helium (8 judgements — top free invaller)
-    ['gemini-helium', 'llama-3.3-70b-versatile', 'llama', 'Snel antwoord', 4.8, 1, 1.0, 4.7, 540, 0, 1, 'Helder, beknopt en direct bruikbaar Nederlands.', 'Kort antwoord in 3 punten met direct uitvoerbare stap.', 1],
-    ['gemini-helium', 'qwen-2.5-72b:free', 'qwen', 'Samenvatten', 4.6, 1, 1.0, 4.6, 610, 0, 1, 'Kernpunten zonder verlies van nuance.', 'Samenvatting van 4 regels met tijdlijn en open vragen.', 2],
-    ['gemini-helium', 'deepseek-r1:free', 'deepseek', 'Plan & structuur', 4.5, 1, 1.0, 4.5, 890, 0, 1, 'Logische volgorde en realistische risicocheck.', 'Stappenplan met controlepunten voorafgaand aan verzenden.', 3],
-    ['gemini-helium', 'llama-3.3-70b-versatile', 'llama', 'Code & uitleg', 4.4, 1, 1.0, 4.4, 720, 0, 0, 'Werkend voorbeeld en duidelijke toelichting.', 'SQLite WAL-configuratie met voorbeeldquery.', 4],
-    ['gemini-helium', 'qwen-2.5-72b:free', 'qwen', 'Snel antwoord', 4.7, 1, 1.0, 4.7, 510, 0, 1, 'Snel en precies binnen de 4-regels regel.', 'Direct antwoord op dagelijkse agendavraag.', 5],
-    ['gemini-helium', 'deepseek-r1:free', 'deepseek', 'Schrijven', 3.9, 1, 1.0, 4.3, 760, 0, 0, 'Netjes maar toon mocht iets persoonlijker.', 'Concept-bericht voor afspraakbevestiging.', 8],
-    ['gemini-helium', 'llama-3.3-70b-versatile', 'llama', 'Code & uitleg', 3.7, 1, 1.0, 4.1, 980, 0, 0, 'Vergat één randgeval bij lege invoer.', 'Router-regex voor korte spraakopdrachten.', 16],
-    ['gemini-helium', 'qwen-2.5-72b:free', 'qwen', 'Plan & structuur', 4.6, 1, 1.0, 4.6, 690, 0, 1, 'Goede taakverdeling zonder overbodige stappen.', 'Overzicht van weekplanning met pauzeblokken.', 2],
-
-    // llama-3.3-70b-versatile (7 judgements)
-    ['llama-3.3-70b-versatile', 'gemini-helium', 'gemini', 'Snel antwoord', 4.6, 1, 1.0, 4.8, 420, 0, 1, 'Erg snel en natuurlijk Nederlands.', 'Heldere uitleg in 3 korte zinnen.', 1],
-    ['llama-3.3-70b-versatile', 'qwen-2.5-72b:free', 'qwen', 'Samenvatten', 4.3, 1, 1.0, 4.5, 490, 0, 1, 'Goed gestructureerd, enkel één detail weggelaten.', 'Samenvatting van notities in 4 bullets.', 2],
-    ['llama-3.3-70b-versatile', 'deepseek-r1:free', 'deepseek', 'Plan & structuur', 4.2, 1, 1.0, 4.4, 560, 0, 0, 'Praktische aanpak, sterke tijdinschatting.', 'Checklist voor voorbereiding gesprek.', 4],
-    ['llama-3.3-70b-versatile', 'gemini-helium', 'gemini', 'Code & uitleg', 4.1, 1, 1.0, 4.5, 620, 0, 0, 'Schoon geschreven, kleine type-fout.', 'Helper voor JSON-validatie.', 5],
-    ['llama-3.3-70b-versatile', 'qwen-2.5-72b:free', 'qwen', 'Schrijven', 4.4, 1, 1.0, 4.6, 480, 0, 1, 'Vlotte en warme schrijfstijl.', 'Vriendelijk kort antwoord op uitnodiging.', 6],
-    ['llama-3.3-70b-versatile', 'deepseek-r1:free', 'deepseek', 'Code & uitleg', 3.4, 1, 1.0, 3.8, 1120, 1, -1, 'Timeout bij langere context, antwoord afgekapt.', 'Onvolledige refactor van lange tekst.', 11],
-    ['llama-3.3-70b-versatile', 'gemini-helium', 'gemini', 'Samenvatten', 3.6, 1, 1.0, 4.2, 530, 0, 0, 'Iets te lang voor de standaard 4 regels.', 'Uitgebreide samenvatting van 7 regels.', 18],
-
-    // qwen-2.5-72b:free (6 judgements — deepseek-r1 shows mild bias warning for Qwen in jury control!)
-    ['qwen-2.5-72b:free', 'gemini-helium', 'gemini', 'Code & uitleg', 4.3, 1, 1.0, 4.0, 1340, 0, 1, 'Sterk in technische details en randgevallen.', 'Volledige tabeldefinitie met indexen.', 1],
-    ['qwen-2.5-72b:free', 'llama-3.3-70b-versatile', 'llama', 'Plan & structuur', 4.1, 1, 1.0, 3.9, 1490, 0, 0, 'Degelijk plan, iets trager in responstijd.', 'Fasering voor thuisproject met budget.', 3],
-    ['qwen-2.5-72b:free', 'deepseek-r1:free', 'deepseek', 'Code & uitleg', 5.0, 1, 0.5, 4.1, 1280, 0, 1, 'Uitmuntende uitwerking zonder fouten.', 'Uitgewerkte vergelijking met voor- en nadelen.', 2],
-    ['qwen-2.5-72b:free', 'deepseek-r1:free', 'deepseek', 'Snel antwoord', 4.9, 1, 0.5, 3.8, 1410, 0, 0, 'Zeer volledig antwoord.', 'Uitleg over energiecontracten.', 5],
-    ['qwen-2.5-72b:free', 'gemini-helium', 'gemini', 'Snel antwoord', 3.2, 1, 1.0, 3.5, 1620, 0, 0, 'Antwoord was te formeel en traag.', 'Lange uitleg met Engelse termen erin.', 7],
-    ['qwen-2.5-72b:free', 'llama-3.3-70b-versatile', 'llama', 'Schrijven', 3.3, 1, 1.0, 3.7, 1510, 0, -1, 'Klonk vertaald in plaats van natuurlijk Nederlands.', 'Concepttekst met onnatuurlijke zinsbouw.', 9],
-
-    // deepseek-r1:free (6 judgements)
-    ['deepseek-r1:free', 'gemini-helium', 'gemini', 'Plan & structuur', 4.5, 1, 1.0, 3.6, 2150, 0, 1, 'Diepgaande redenering en scherpe risicoanalyse.', 'Grondige analyse van twee opties met valkuilen.', 1],
-    ['deepseek-r1:free', 'llama-3.3-70b-versatile', 'llama', 'Code & uitleg', 4.4, 1, 1.0, 3.7, 1980, 0, 1, 'Lost lastige bug direct op.', 'Analyse van race condition in wachtrij.', 3],
-    ['deepseek-r1:free', 'qwen-2.5-72b:free', 'qwen', 'Samenvatten', 3.8, 1, 1.0, 3.5, 2240, 0, 0, 'Goede inhoud maar traag voor korte vragen.', 'Samenvatting na lange redeneerstap.', 4],
-    ['deepseek-r1:free', 'gemini-helium', 'gemini', 'Snel antwoord', 3.1, 1, 1.0, 3.2, 2610, 1, -1, 'Te langzaam voor snelle spraakreactie.', 'Redeneerde te lang door op eenvoudige vraag.', 6],
-    ['deepseek-r1:free', 'llama-3.3-70b-versatile', 'llama', 'Schrijven', 3.5, 1, 1.0, 3.6, 1890, 0, 0, 'Inhoudelijk kloppend maar droge toon.', 'Zakelijke brief in strakke stijl.', 10],
-    ['deepseek-r1:free', 'qwen-2.5-72b:free', 'qwen', 'Plan & structuur', 4.3, 1, 1.0, 3.8, 1920, 0, 1, 'Goede afweging tussen kosten en tijd.', 'Stappenplan voor renovatie-offertes.', 15],
-
-    // mistral-small-3.1:free (ONLY 3 judgements => must display "N/B" per Citrep rule <5!)
-    ['mistral-small-3.1:free', 'gemini-helium', 'gemini', 'Snel antwoord', 4.0, 1, 1.0, 4.3, 640, 0, 0, 'Vlot en correct, nog te weinig metingen.', 'Kort antwoord op vertaalvraag.', 2],
-    ['mistral-small-3.1:free', 'llama-3.3-70b-versatile', 'llama', 'Samenvatten', 3.9, 1, 1.0, 4.2, 710, 0, 0, 'Netjes binnen de lengte.', 'Korte samenvatting van artikel.', 4],
-    ['mistral-small-3.1:free', 'qwen-2.5-72b:free', 'qwen', 'Schrijven', 4.1, 1, 1.0, 4.1, 680, 0, 1, 'Prettige toon in het Nederlands.', 'Kort bedankbericht.', 5],
-  ];
-
-  for (const s of seedScores) {
-    insertScore.run(
-      s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], daysAgoIso(s[13])
-    );
-  }
+  insertDefaultProviders();
 
   // Seed initial memory
   const insertMem = db.prepare('INSERT INTO memory (category, content, source, created_at) VALUES (?, ?, ?, ?)');
@@ -395,17 +329,17 @@ function seedIfEmpty() {
       durationMs: 8,
       tokens: 0,
       inputSummary: 'Policy & providers geladen uit SQLite (WAL)',
-      outputSummary: '5 gratis AI-modellen · 2 manager-stoelen paraat',
+      outputSummary: 'Router, goedkeuringen en noodstop geladen',
       timestamp: ts,
     },
     {
       id: 'init-3',
       column: 'Antwoord',
       label: 'Lola staat klaar',
-      who: 'gemini-helium',
+      who: 'Lola',
       status: 'done',
-      durationMs: 180,
-      tokens: 42,
+      durationMs: 0,
+      tokens: 0,
       inputSummary: 'Welkomstgroet',
       outputSummary: 'Klaar om te luisteren of te typen.',
       timestamp: ts,
@@ -420,6 +354,37 @@ function seedIfEmpty() {
   appendAudit('startup', 'systeem', 'OK', 'Hey Lola SQLite WAL database geïnitialiseerd met 8 kerntabellen');
 }
 
+/**
+ * Versie 1: de eerste versie van de app vulde de database met verzonnen scores en
+ * verbruik, en liet één model zichzelf beoordelen onder andere namen. Die cijfers gaan
+ * weg. Gesprekken, geheugen, goedkeuringen en het auditlog blijven staan. Er wordt eerst
+ * een kopie gemaakt.
+ */
+function cleanDemoData() {
+  const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  if (version >= 1) return;
+
+  const isOld = (db.prepare('SELECT COUNT(*) as c FROM usage').get() as { c: number }).c > 0;
+  if (isOld) {
+    const backup = path.join(DATA_DIR, `lola-voor-opschoning-${Date.now()}.db`);
+    db.prepare('VACUUM INTO ?').run(backup);
+    db.exec(`
+      DELETE FROM scores;
+      DELETE FROM manager_calls;
+      DELETE FROM settings WHERE key = 'last_citrep_round';
+      UPDATE usage SET requests_today = 0, tokens_today = 0;
+      DELETE FROM usage WHERE model IN
+        ('llama-3.3-70b-versatile', 'qwen-2.5-72b:free', 'deepseek-r1:free', 'mistral-small-3.1:free');
+    `);
+    insertDefaultProviders();
+    const { wakeWordEnabled, citrepBackground, autostart } = DEFAULT_SETTINGS;
+    saveSettings({ wakeWordEnabled, citrepBackground, autostart });
+    appendAudit('opschoning', 'systeem', 'OK', `Verzonnen scores en verbruik verwijderd; kopie: ${path.basename(backup)}`);
+  }
+  db.exec('PRAGMA user_version = 1');
+}
+
+cleanDemoData();
 seedIfEmpty();
 
 // ── Query helpers ──
@@ -502,7 +467,37 @@ export function getRecentTasks(limit = 5): TaskRecord[] {
   }));
 }
 
+export const ALLOWED_ENV_KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY'];
+
+export function hasKey(envKey: string): boolean {
+  const value = ALLOWED_ENV_KEYS.includes(envKey) ? process.env[envKey]?.trim() : '';
+  return Boolean(value) && !value!.startsWith('MY_');
+}
+
+/** Zet de dagtellers op nul zodra er een nieuwe dag begint. */
+function resetDailyUsage() {
+  const now = nowIso();
+  db.prepare(
+    'UPDATE usage SET requests_today = 0, tokens_today = 0, updated_at = ? WHERE substr(updated_at, 1, 10) < ?'
+  ).run(now, now.slice(0, 10));
+}
+
+export function recordUsage(model: string, charsIn: number, charsOut: number) {
+  resetDailyUsage();
+  db.prepare(
+    'UPDATE usage SET requests_today = requests_today + 1, tokens_today = tokens_today + ?, updated_at = ? WHERE model = ?'
+  ).run(Math.ceil((charsIn + charsOut) / 4), nowIso(), model);
+}
+
+export function setProviderCooldown(model: string, reason: string, minutes: number) {
+  db.prepare("UPDATE cooldown SET active = 0 WHERE entity_type = 'provider' AND entity_name = ?").run(model);
+  db.prepare(
+    "INSERT INTO cooldown (entity_type, entity_name, reason, until_ts, active, created_at) VALUES ('provider', ?, ?, ?, 1, ?)"
+  ).run(model, reason, new Date(Date.now() + minutes * 60_000).toISOString(), nowIso());
+}
+
 export function getProviders(): ProviderUsage[] {
+  resetDailyUsage();
   const now = nowIso();
   const rows = db.prepare('SELECT * FROM usage ORDER BY id ASC').all() as Array<Omit<ProviderUsage, 'cooldown_until'>>;
   const cooldowns = db.prepare(
@@ -512,22 +507,8 @@ export function getProviders(): ProviderUsage[] {
   return rows.map((r) => ({
     ...r,
     cooldown_until: cdMap.get(r.model) || null,
-    status: !r.enabled ? 'uit' : cdMap.has(r.model) ? 'cooldown' : r.requests_today >= r.daily_limit ? 'limiet bereikt' : 'beschikbaar',
+    status: !r.enabled ? 'uit' : !hasKey(r.env_key) ? 'geen sleutel' : cdMap.has(r.model) ? 'cooldown' : r.requests_today >= r.daily_limit ? 'limiet bereikt' : 'beschikbaar',
   }));
-}
-
-export function setManagerCooldown(managerName: string, enable: boolean, reason = 'Handmatige cooldown / quotum bereikt') {
-  const now = nowIso();
-  db.prepare("UPDATE cooldown SET active = 0 WHERE entity_type = 'manager' AND entity_name = ?").run(managerName);
-  if (enable) {
-    const until = new Date(Date.now() + 6 * 3600_000).toISOString();
-    db.prepare(
-      "INSERT INTO cooldown (entity_type, entity_name, reason, until_ts, active, created_at) VALUES ('manager', ?, ?, ?, 1, ?)"
-    ).run(managerName, reason, until, now);
-    appendAudit('manager_cooldown', 'systeem', 'COOLDOWN', `${managerName} op 6u cooldown (${reason})`);
-  } else {
-    appendAudit('manager_restore', 'gebruiker', 'HERSTELD', `${managerName} keert terug op eigen stoel`);
-  }
 }
 
 export function getCitrepData(): CitrepResponse {
@@ -550,6 +531,17 @@ export function getCitrepData(): CitrepResponse {
     created_at: string;
   }>;
 
+  // Een duim telt alleen mee als één bekend model het antwoord schreef.
+  const thumbs = new Map(
+    (
+      db.prepare('SELECT source_model as m, COUNT(*) as n, SUM(thumb > 0) as up FROM messages WHERE thumb != 0 GROUP BY source_model').all() as Array<{
+        m: string | null;
+        n: number;
+        up: number;
+      }>
+    ).map((t) => [t.m, t])
+  );
+
   const weights = { jury: 60, facts: 25, thumbs: 15 };
   const fourteenDaysAgo = Date.now() - 14 * 86400_000;
 
@@ -561,8 +553,6 @@ export function getCitrepData(): CitrepResponse {
     let juryWeightedSum = 0;
     let juryWeightTotal = 0;
     let factsSum = 0;
-    let thumbsCount = 0;
-    let thumbsSum = 0;
     let latencySum = 0;
     let failedCount = 0;
 
@@ -577,10 +567,6 @@ export function getCitrepData(): CitrepResponse {
       factsSum += s.hard_facts_score;
       latencySum += s.latency_ms;
       if (s.failed) failedCount += 1;
-      if (s.user_thumb !== 0) {
-        thumbsCount += 1;
-        thumbsSum += s.user_thumb > 0 ? 5.0 : 1.5;
-      }
 
       if (!byTaskAccum[s.task_type]) byTaskAccum[s.task_type] = { sum: 0, weight: 0 };
       byTaskAccum[s.task_type].sum += s.score * w;
@@ -589,13 +575,18 @@ export function getCitrepData(): CitrepResponse {
 
     const juryAvg = juryWeightTotal > 0 ? Number((juryWeightedSum / juryWeightTotal).toFixed(2)) : null;
     const factsScore = count > 0 ? Number((factsSum / count).toFixed(2)) : null;
-    const thumbsScore = thumbsCount > 0 ? Number((thumbsSum / thumbsCount).toFixed(2)) : 4.0;
+    const t = thumbs.get(p.model);
+    // Allemaal omhoog = 5, allemaal omlaag = 1. Zonder duimen telt dit deel niet mee.
+    const thumbsScore = t ? Number((1 + 4 * (t.up / t.n)).toFixed(2)) : null;
 
     // Rule: < 5 judgements => N/B (null)
     let totalScore: number | null = null;
     if (count >= 5 && juryAvg !== null && factsScore !== null) {
       totalScore = Number(
-        ((juryAvg * weights.jury + factsScore * weights.facts + thumbsScore * weights.thumbs) / 100).toFixed(2)
+        (
+          (juryAvg * weights.jury + factsScore * weights.facts + (thumbsScore ?? 0) * weights.thumbs) /
+          (weights.jury + weights.facts + (thumbsScore === null ? 0 : weights.thumbs))
+        ).toFixed(2)
       );
     }
 
@@ -635,7 +626,7 @@ export function getCitrepData(): CitrepResponse {
       family: p.family,
       totalScore,
       judgementCount: count,
-      status: p.status === 'cooldown' ? 'cooldown' : p.status === 'uit' ? 'uit' : 'beschikbaar',
+      status: p.status,
       trend7d,
       trend30d,
       byTaskType,
@@ -643,7 +634,7 @@ export function getCitrepData(): CitrepResponse {
       failureRatePct: count > 0 ? Math.round((failedCount / count) * 100) : 0,
       juryAvg,
       factsScore,
-      thumbsScore: thumbsCount > 0 ? thumbsScore : null,
+      thumbsScore,
       strongAnswers,
       weakAnswers,
     };
@@ -671,7 +662,6 @@ export function getCitrepData(): CitrepResponse {
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
     const variance = vals.reduce((a, b) => a + (b - avg) ** 2, 0) / vals.length;
     const spread = Math.sqrt(variance);
-    const calOk = list.filter((x) => x.calibration_ok).length / list.length;
     const warnings: string[] = [];
     let weight = 1.0;
 
@@ -709,7 +699,6 @@ export function getCitrepData(): CitrepResponse {
       judgements: list.length,
       averageScore: Number(avg.toFixed(2)),
       spread: Number(spread.toFixed(2)),
-      calibrationScore: Math.round(calOk * 100),
       weight,
       warnings,
     });
@@ -728,80 +717,43 @@ export function getCitrepData(): CitrepResponse {
       {
         id: 'sitrep-1',
         date: nowIso().slice(0, 10),
-        summary: 'Gratis AI-pool stabiel; gemini-helium leidt Citrep voor korte NL-antwoorden en planning.',
+        summary: `${providers.filter((p) => hasKey(p.env_key)).length} van ${providers.length} AI's hebben een sleutel; ${providers.filter((p) => p.status === 'beschikbaar').length} nu beschikbaar.`,
         highlights: [
-          'Stoel 1 (Claude) en Stoel 2 (Antigravity) klaar voor groot werk; automatische invaller-keten actief.',
-          'Mistral-small heeft 3 oordelen en blijft bewust op N/B tot minstens 5 blinde metingen.',
-          'Jury-controle verlaagde gewicht van deepseek-r1 bij Qwen-beoordelingen naar 0,5.',
+          `${scores.length} echte oordelen in het scorebord.`,
+          'Claude en Antigravity zijn nog niet gekoppeld; gratis AI\'s bezetten beide stoelen.',
         ],
       },
     ],
   };
 }
 
+/**
+ * De twee stoelen. Claude en Antigravity zijn nog niet gekoppeld, dus vullen de twee
+ * beste beschikbare gratis AI's de stoelen, liefst uit verschillende families.
+ */
 export function getManagerSeats(): ManagerSeatStatus[] {
-  const now = nowIso();
-  const todayPrefix = now.slice(0, 10);
-  const cooldowns = db.prepare(
-    "SELECT entity_name, until_ts, reason FROM cooldown WHERE entity_type = 'manager' AND active = 1 AND until_ts > ?"
-  ).all(now) as Array<{ entity_name: string; until_ts: string; reason: string }>;
-  const cdMap = new Map(cooldowns.map((c) => [c.entity_name, c]));
-
   const callsRows = db.prepare(
     'SELECT seat, COUNT(*) as c FROM manager_calls WHERE created_at LIKE ? GROUP BY seat'
-  ).all(`${todayPrefix}%`) as Array<{ seat: number; c: number }>;
+  ).all(`${nowIso().slice(0, 10)}%`) as Array<{ seat: number; c: number }>;
   const callsMap = new Map(callsRows.map((r) => [r.seat, r.c]));
 
-  // Top Citrep free AI candidates available as invallers
-  const citrep = getCitrepData();
-  const rankedInvallers = citrep.candidates.filter(
-    (c) => c.status === 'beschikbaar' && c.totalScore !== null
-  );
+  const free = getCitrepData().candidates.filter((c) => c.status === 'beschikbaar');
+  const first = free[0];
+  const second = free.find((c) => c.family !== first?.family) || first;
 
-  const usedFamilies = new Set<string>();
+  const seat = (nr: 1 | 2, primaryName: string, role: string, stand?: CitrepCandidate): ManagerSeatStatus => ({
+    seat: nr,
+    role,
+    primaryName,
+    activeName: stand?.model || 'niemand',
+    isInvaller: true,
+    invallerReason: stand
+      ? `${primaryName} is nog niet gekoppeld. ${stand.model} valt in${stand.totalScore === null ? ' (nog geen score)' : ` (score ${stand.totalScore})`}.`
+      : `${primaryName} is nog niet gekoppeld en er is geen gratis AI beschikbaar.`,
+    callsToday: callsMap.get(nr) || 0,
+  });
 
-  const buildSeat = (seat: 1 | 2, primaryName: string, role: string, dailyLimit: number): ManagerSeatStatus => {
-    const cd = cdMap.get(primaryName);
-    const callsToday = callsMap.get(seat) || 0;
-    const isUnavailable = Boolean(cd) || callsToday >= dailyLimit;
-
-    if (!isUnavailable) {
-      return {
-        seat,
-        role,
-        primaryName,
-        activeName: primaryName,
-        isInvaller: false,
-        callsToday,
-        dailyLimit,
-        cooldownUntil: null,
-        status: 'actief',
-      };
-    }
-
-    const invaller = rankedInvallers.find((c) => !usedFamilies.has(c.family)) || rankedInvallers[0];
-    if (invaller) usedFamilies.add(invaller.family);
-
-    return {
-      seat,
-      role,
-      primaryName,
-      activeName: invaller ? invaller.model : 'gemini-helium',
-      isInvaller: true,
-      invallerReason: cd
-        ? `${primaryName} op cooldown (${cd.reason}) → hoogste Citrep-score (${invaller?.totalScore ?? '—'}) neemt stoel over`
-        : `Daglimiet van ${primaryName} bereikt → hoogste Citrep-invaller actief`,
-      callsToday,
-      dailyLimit,
-      cooldownUntil: cd?.until_ts || null,
-      status: 'invaller',
-    };
-  };
-
-  return [
-    buildSeat(1, 'Claude', 'Plan & Controle', 15),
-    buildSeat(2, 'Antigravity', 'Verdelen & Structuur', 20),
-  ];
+  return [seat(1, 'Claude', 'Plan', first), seat(2, 'Antigravity', 'Controle', second)];
 }
 
 export function getApprovals(): ApprovalRecord[] {

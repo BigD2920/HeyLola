@@ -70,7 +70,7 @@ const DEFAULT_LOCAL_SETTINGS: LolaSettings = {
   pauseMs: 1200,
   wakeWordEnabled: false,
   ttsEnabled: true,
-  citrepBackground: true,
+  citrepBackground: false,
   autostart: false,
   language: 'nl-BE',
   activeProject: 'Persoonlijk',
@@ -101,6 +101,7 @@ export default function App() {
   const [providers, setProviders] = useState<ProviderUsage[]>([]);
   const [citrep, setCitrep] = useState<CitrepResponse | null>(null);
   const [runningCitrepRound, setRunningCitrepRound] = useState(false);
+  const [citrepError, setCitrepError] = useState<string | null>(null);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
@@ -603,26 +604,16 @@ export default function App() {
     setProviders(data.providers || []);
   };
 
-  const handleToggleManagerCooldown = async (managerName: string, active: boolean) => {
-    const res = await fetch('/api/managers/cooldown', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ managerName, active }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setManagers(data.managers || []);
-    }
-  };
-
   const handleRunCitrepRound = async () => {
     setRunningCitrepRound(true);
     try {
       const res = await fetch('/api/citrep/run-round', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.citrep) setCitrep(data.citrep);
-      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'De ronde is mislukt.');
+      if (data.citrep) setCitrep(data.citrep);
+      setCitrepError(null);
+    } catch (err) {
+      setCitrepError(err instanceof Error ? err.message : 'De ronde is mislukt.');
     } finally {
       setRunningCitrepRound(false);
     }
@@ -976,7 +967,7 @@ export default function App() {
                       }}
                     >
                       <div className="font-semibold text-sm" style={{ color: 'var(--lola-accent)' }}>
-                        Denktank (3 AI's)
+                        Denktank
                       </div>
                       <p className="mt-1" style={{ color: 'var(--lola-text-muted)' }}>
                         3 invalshoeken parallel + Nederlandse samenvatter
@@ -1001,7 +992,7 @@ export default function App() {
                         Groot werk + Goedkeuring
                       </div>
                       <p className="mt-1" style={{ color: 'var(--lola-text-muted)' }}>
-                        Loopt door de stoelen en wacht op jouw klik
+                        Plan, uitwerking en controle; jij keurt het concept
                       </p>
                     </button>
                   </div>
@@ -1171,10 +1162,10 @@ export default function App() {
               onToggleProvider={handleToggleProvider}
               onAddProvider={handleAddProvider}
               managers={managers}
-              onToggleManagerCooldown={handleToggleManagerCooldown}
               citrep={citrep}
               onRunCitrepRound={handleRunCitrepRound}
               runningCitrepRound={runningCitrepRound}
+              citrepError={citrepError}
               memories={memories}
               onAddMemory={handleAddMemory}
               onDeleteMemory={handleDeleteMemory}

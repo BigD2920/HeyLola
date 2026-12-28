@@ -7,6 +7,7 @@ import {
   createSession,
   db,
   deleteSession,
+  ALLOWED_ENV_KEYS,
   getApprovals,
   getAuditLogs,
   getCitrepData,
@@ -20,7 +21,7 @@ import {
   isKillSwitchActive,
   saveSettings,
   setKillSwitch,
-  setManagerCooldown,
+  hasKey,
   syncMemoryMarkdown,
 } from './server/db.ts';
 import { handleChatTurn, runCitrepEvaluationRound } from './server/lola.ts';
@@ -29,6 +30,22 @@ import type { RouteType } from './src/types.ts';
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
+
+  // Alleen op deze computer bereikbaar, tenzij HOST anders zegt. Google AI Studio zet
+  // DISABLE_HMR en heeft 0.0.0.0 nodig om de app te kunnen tonen.
+  const inAiStudio = process.env.DISABLE_HMR === 'true';
+  const HOST = process.env.HOST || (inAiStudio ? '0.0.0.0' : '127.0.0.1');
+  const localOnly = HOST === '127.0.0.1' || HOST === 'localhost';
+
+  // Een andere website in je browser mag Lola niet bedienen.
+  app.use('/api', (req, res, next) => {
+    const host = req.headers.host || '';
+    const origin = req.headers.origin;
+    const foreignHost = localOnly && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
+    const foreignOrigin = !inAiStudio && origin !== undefined && origin.replace(/^https?:\/\//, '') !== host;
+    if (foreignHost || foreignOrigin) return res.status(403).json({ error: 'Niet toegestaan vanaf deze plek.' });
+    next();
+  });
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -43,7 +60,7 @@ async function startServer() {
 
     res.json({
       killSwitch: isKillSwitchActive(),
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      aiConfigured: ALLOWED_ENV_KEYS.some(hasKey),
       settings: getSettings(),
       managers: getManagerSeats(),
       pendingApprovalsCount: pendingCount,
@@ -106,24 +123,6 @@ async function startServer() {
       return res.status(400).json({ error: 'Ongeldig bericht-ID' });
     }
     db.prepare('UPDATE messages SET thumb = ? WHERE id = ?').run(thumb, messageId);
-    const msg = db.prepare('SELECT source_model, short_content FROM messages WHERE id = ?').get(messageId) as
-      | { source_model: string | null; short_content: string }
-      | undefined;
-
-    if (msg && thumb !== 0) {
-      const modelName = msg.source_model?.includes('gemini') ? 'gemini-helium' : 'gemini-helium';
-      db.prepare(
-        `INSERT INTO scores (candidate_model, judge_model, judge_family, task_type, score, calibration_ok, jury_weight, hard_facts_score, latency_ms, failed, user_thumb, reason, answer_excerpt, created_at)
-         VALUES (?, 'gebruiker-duim', 'user', 'Snel antwoord', ?, 1, 0.5, 4.5, 600, 0, ?, ?, ?, ?)`
-      ).run(
-        modelName,
-        thumb > 0 ? 4.8 : 2.0,
-        thumb,
-        thumb > 0 ? 'Duim omhoog van gebruiker' : 'Duim omlaag van gebruiker',
-        msg.short_content.slice(0, 120),
-        new Date().toISOString()
-      );
-    }
     res.json({ ok: true, thumb });
   });
 
@@ -182,7 +181,7 @@ async function startServer() {
       `approval_${decision}`,
       'gebruiker',
       decision === 'approved' ? 'GOEDGEKEURD' : 'GEWEIGERD',
-      `${appr.tool_name}: ${appr.title} (veilige sandbox — geen externe verzending)`
+      `${appr.tool_name}: ${appr.title} (alleen genoteerd; Hey Lola voert nog niets uit)`
     );
 
     res.json({ ok: true, status: decision, approvals: getApprovals(), tasks: getRecentTasks(5) });
@@ -228,6 +227,9 @@ async function startServer() {
     const envKey = typeof req.body?.env_key === 'string' ? req.body.env_key.trim() : 'OPENROUTER_API_KEY';
     const dailyLimit = Math.max(10, Number(req.body?.daily_limit) || 200);
 
+    if (!ALLOWED_ENV_KEYS.includes(envKey)) {
+      return res.status(400).json({ error: 'Deze sleutelnaam wordt niet ondersteund.' });
+    }
     if (!provider || !model) {
       return res.status(400).json({ error: 'Provider en modelnaam zijn verplicht.' });
     }
@@ -263,14 +265,6 @@ async function startServer() {
     res.json({ providers: getProviders() });
   });
 
-  app.post('/api/managers/cooldown', (req, res) => {
-    const managerName = req.body?.managerName === 'Antigravity' ? 'Antigravity' : 'Claude';
-    const active = Boolean(req.body?.active);
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'Quotum of uitval gedetecteerd';
-    setManagerCooldown(managerName, active, reason);
-    res.json({ managers: getManagerSeats() });
-  });
-
   app.get('/api/settings', (_req, res) => {
     res.json({ settings: getSettings() });
   });
@@ -287,7 +281,7 @@ async function startServer() {
   });
 
   // ── Vite dev middleware vs production dist ──
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--productie')) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -301,8 +295,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Hey Lola draait op http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
   });
 }
 

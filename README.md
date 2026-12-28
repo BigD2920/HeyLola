@@ -1,0 +1,47 @@
+# Hey Lola
+
+Persoonlijke spraakwerkplek in het Nederlands. Je praat of typt, Lola kiest de route en gratis AI's doen het werk.
+
+**Deze repo is openbaar.** Zet hier nooit sleutels, namen, adressen of andere persoonsgegevens in.
+
+## Starten
+
+Nodig: [Node.js](https://nodejs.org) 22.13 of nieuwer.
+
+1. `npm install`
+2. Kopieer `.env.example` naar `.env` en vul minstens één gratis sleutel in.
+3. `npm run build` en dan `npm start`
+4. Open <http://localhost:3000>. Praten werkt in Chrome of Edge.
+
+Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm run build`.
+
+## Wat werkt en wat niet (28-12-2026)
+
+| Onderdeel | Stand |
+| --- | --- |
+| Scherm, 18 thema's, sessies, geheugen | Werkt |
+| Snel antwoord, denktank, groot werk met controle | Gebouwd. Getest met nagebootste AI's, nog niet met echte sleutels |
+| Doorschuiven als een AI uitvalt of aan haar limiet zit | Gebouwd en getest met nagebootste AI's |
+| Scorebord (Citrep) | Alleen echte oordelen, altijd van een andere AI-familie. Rondes start je zelf |
+| Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. De browser kan je stem naar zijn eigen spraakdienst sturen |
+| Goedkeuringen | Keurt alleen de tekst goed. Lola verstuurt, betaalt en verwijdert niets |
+| Claude en Antigravity als managers | Nog niet. De twee beste gratis AI's vallen in |
+| Waakwoord "Hey Lola", automatisch opstarten, achtergrondrondes, skills | Nog niet. De knoppen staan uit |
+
+## Hoe het in elkaar zit
+
+```
+scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts → Gemini, Groq, OpenRouter
+                                                  └→ server/db.ts → data/lola.db (SQLite)
+```
+
+- `server/lola.ts`: router, denktank, groot werk, scorerondes, risicoregels.
+- `server/ai.ts`: **alle** AI-aanroepen. Het scherm toont altijd de AI die echt antwoordde.
+- `server/db.ts`: opslag, scorebord, stoelen, noodstop. Modellen staan in `DEFAULT_PROVIDERS`.
+- `data/` blijft op je computer en gaat niet naar GitHub.
+
+## Regels voor elke AI die meebouwt
+
+1. Toon nooit verzonnen cijfers, namen of resultaten. Bestaat iets nog niet, zet dat er dan bij.
+2. Eigen branch `ai/<naam>/<taak>`, één taak per PR, met een test erbij.
+3. De plannen en beslissingen staan in [the-council, `apps/hey-lola/`](https://github.com/BigD2920/the-council/tree/main/apps/hey-lola). De code staat hier.
