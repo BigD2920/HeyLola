@@ -56,10 +56,10 @@ interface SettingsViewProps {
     daily_limit: number;
   }) => Promise<void>;
   managers: ManagerSeatStatus[];
-  onToggleManagerCooldown: (managerName: string, active: boolean) => Promise<void>;
   citrep: CitrepResponse | null;
   onRunCitrepRound: () => Promise<void>;
   runningCitrepRound: boolean;
+  citrepError: string | null;
   memories: MemoryItem[];
   onAddMemory: (category: string, content: string) => Promise<void>;
   onDeleteMemory: (id: number) => Promise<void>;
@@ -92,10 +92,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleProvider,
   onAddProvider,
   managers,
-  onToggleManagerCooldown,
   citrep,
   onRunCitrepRound,
   runningCitrepRound,
+  citrepError,
   memories,
   onAddMemory,
   onDeleteMemory,
@@ -365,15 +365,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <label className="flex items-center justify-between gap-4 text-sm cursor-pointer pt-2 border-t" style={{ borderColor: 'var(--lola-border)' }}>
                 <div>
-                  <div>Browser-waakwoord "Hey Lola"</div>
+                  <div>Waakwoord "Hey Lola" (nog niet gebouwd)</div>
                   <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-                    Luistert in deze tab naar "Hey Lola" en start direct met luisteren (noodoplossing: Spatiebalk).
+                    Gebruik voorlopig de microfoonknop of de spatiebalk.
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={settings.wakeWordEnabled}
-                  onChange={(e) => onUpdateSettings({ wakeWordEnabled: e.target.checked })}
+                  checked={false}
+                disabled
                   className="w-4 h-4 accent-[var(--lola-accent)]"
                 />
               </label>
@@ -557,7 +557,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div>
               <h2 className="font-display text-xl font-bold">Manager-stoelen & invallers</h2>
               <p className="text-sm mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
-                Stoel 1 (Claude) maakt het plan en doet de controle. Stoel 2 (Antigravity) verdeelt taken. Bij uitval of cooldown (6 uur) neemt de hoogste gratis AI uit Citrep automatisch de stoel over.
+                Stoel 1 maakt het plan, stoel 2 kijkt het werk na. Claude en Antigravity zijn nog niet gekoppeld: tot dan vallen de twee beste gratis AI's in.
               </p>
             </div>
 
@@ -593,30 +593,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
 
                   <div className="text-xs font-mono-tabular" style={{ color: 'var(--lola-text-muted)' }}>
-                    Tegoedwacht vandaag: {m.callsToday} / {m.dailyLimit} aanroepen
+                    Vandaag: {m.callsToday} aanroepen
                   </div>
 
-                  <div className="pt-2">
-                    {!m.isInvaller ? (
-                      <button
-                        type="button"
-                        onClick={() => onToggleManagerCooldown(m.primaryName, true)}
-                        className="px-3.5 py-2 rounded-xl text-xs font-medium border cursor-pointer"
-                        style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
-                      >
-                        Simuleer uitval (6u cooldown)
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onToggleManagerCooldown(m.primaryName, false)}
-                        className="px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                        style={{ backgroundColor: 'var(--lola-accent)', color: 'var(--lola-accent-contrast)' }}
-                      >
-                        Herstel {m.primaryName} op stoel {m.seat}
-                      </button>
-                    )}
-                  </div>
                 </div>
               ))}
             </div>
@@ -633,7 +612,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <h2 className="font-display text-xl font-bold">Citrep instellingen</h2>
                 <p className="text-sm mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
-                  Houdt scores fris via achtergrondrondjes (elke 6 uur, max 3/dag, tussen 07:00 en 23:00, nooit tijdens gesprek).
+                  Scores komen van rondes die je zelf start op het scorebord en van je duimen bij antwoorden.
                 </p>
               </div>
               <button
@@ -647,11 +626,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <label className="flex items-center justify-between gap-4 text-sm cursor-pointer pt-3 border-t" style={{ borderColor: 'var(--lola-border)' }}>
-              <span>Achtergrondrondjes inschakelen (07:00 – 23:00)</span>
+              <span>Achtergrondrondjes (nog niet gebouwd)</span>
               <input
                 type="checkbox"
-                checked={settings.citrepBackground}
-                onChange={(e) => onUpdateSettings({ citrepBackground: e.target.checked })}
+                checked={false}
+                disabled
                 className="w-4 h-4 accent-[var(--lola-accent)]"
               />
             </label>
@@ -682,6 +661,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="rounded-2xl border divide-y"
             style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
           >
+            <p className="p-4 text-sm" style={{ color: 'var(--lola-text-muted)' }}>
+              Deze skills zijn nog niet gebouwd. Denktank en concepten werken al via het gesprek zelf.
+            </p>
             {settings.skills.map((skill) => (
               <label
                 key={skill.id}
@@ -696,13 +678,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <input
                   type="checkbox"
-                  checked={skill.enabled}
-                  onChange={(e) => {
-                    const next = settings.skills.map((s) =>
-                      s.id === skill.id ? { ...s, enabled: e.target.checked } : s
-                    );
-                    onUpdateSettings({ skills: next });
-                  }}
+                  checked={false}
+                  disabled
                   className="w-4 h-4 accent-[var(--lola-accent)] shrink-0"
                 />
               </label>
@@ -867,15 +844,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <label className="flex items-center justify-between gap-4 text-sm cursor-pointer">
               <div>
-                <div>Autostart voorkeur (lokale desktop-koppeling)</div>
+                <div>Automatisch opstarten (nog niet gebouwd)</div>
                 <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-                  Bewaard in lola.db voor wanneer Hey Lola lokaal via taakplanner draait.
+                  Start Hey Lola voorlopig zelf met npm start.
                 </div>
               </div>
               <input
                 type="checkbox"
-                checked={settings.autostart}
-                onChange={(e) => onUpdateSettings({ autostart: e.target.checked })}
+                checked={false}
+                disabled
                 className="w-4 h-4 accent-[var(--lola-accent)]"
               />
             </label>
@@ -912,6 +889,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             citrep={citrep}
             onRunRound={onRunCitrepRound}
             runningRound={runningCitrepRound}
+            error={citrepError}
           />
         )}
       </div>

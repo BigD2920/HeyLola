@@ -6,6 +6,7 @@ interface AgentsCitrepViewProps {
   citrep: CitrepResponse | null;
   onRunRound: () => Promise<void>;
   runningRound: boolean;
+  error: string | null;
 }
 
 const Sparkline: React.FC<{ values: number[] }> = ({ values }) => {
@@ -40,6 +41,7 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
   citrep,
   onRunRound,
   runningRound,
+  error,
 }) => {
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [showFairness, setShowFairness] = useState(false);
@@ -282,7 +284,7 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
           <div>
             <h3 className="font-display text-lg font-bold">Citrep-scorebord</h3>
             <p className="text-xs mt-1" style={{ color: 'var(--lola-text-muted)' }}>
-              Hoogste gratis AI wordt automatisch invaller als een manager op cooldown staat. Onder 5 oordelen blijft de score N/B.
+              De twee beste gratis AI's vullen de managerstoelen. Onder 5 oordelen blijft de score N/B.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -308,6 +310,12 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
           </div>
         </div>
 
+        {error && (
+          <p role="alert" className="text-sm" style={{ color: '#F97316' }}>
+            {error}
+          </p>
+        )}
+
         {showFairness && (
           <div
             className="rounded-xl p-3.5 text-xs space-y-1.5 border"
@@ -320,10 +328,10 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
               • Blind beoordelen: de jury ziet nooit welk model het antwoord schreef en beoordeelt nooit de eigen modelfamilie.
             </p>
             <p>
-              • Gewogen formule: Jury {citrep.weights.jury}% · Harde feiten (snelheid & fouten) {citrep.weights.facts}% · Jouw duim {citrep.weights.thumbs}%. Oordelen ouder dan 14 dagen tellen half mee.
+              • Gewogen formule: Jury {citrep.weights.jury}% · Harde feiten (snelheid) {citrep.weights.facts}% · Jouw duim {citrep.weights.thumbs}%. Oordelen ouder dan 14 dagen tellen half mee.
             </p>
             <p>
-              • Voorkeurscontrole: wijkt een jurylid sterk af voor één kandidaat of geeft het altijd dezelfde score, dan zakt het jurygewicht automatisch naar 0,5 of 0.
+              • Voorkeurscontrole: wijkt een jurylid sterk af voor één kandidaat of geeft het altijd dezelfde score, dan krijgt het hier een waarschuwing. Het telt nog wel volledig mee.
             </p>
           </div>
         )}
@@ -409,7 +417,7 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
         <div>
           <h3 className="font-display text-base font-bold">Jury-controle</h3>
           <p className="text-xs mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
-            Controleert gemiddelde, spreiding, ijkvragen en mogelijke voorkeur per beoordelaar.
+            Controleert gemiddelde, spreiding en mogelijke voorkeur per beoordelaar.
           </p>
         </div>
 
@@ -420,8 +428,7 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
                 <th className="py-2 pr-3 font-medium">Beoordelaar</th>
                 <th className="py-2 px-2 font-medium text-right">Gem.</th>
                 <th className="py-2 px-2 font-medium text-right">Spreiding</th>
-                <th className="py-2 px-2 font-medium text-right">Ijkscore</th>
-                <th className="py-2 px-2 font-medium text-right">Gewicht</th>
+                <th className="py-2 px-2 font-medium text-right">Advies</th>
                 <th className="py-2 pl-3 font-medium">Waarschuwingen</th>
               </tr>
             </thead>
@@ -434,11 +441,10 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
                   </td>
                   <td className="py-2.5 px-2 text-right font-mono-tabular">{j.averageScore.toFixed(2)}</td>
                   <td className="py-2.5 px-2 text-right font-mono-tabular">{j.spread.toFixed(2)}</td>
-                  <td className="py-2.5 px-2 text-right font-mono-tabular">{j.calibrationScore}%</td>
                   <td className="py-2.5 px-2 text-right font-mono-tabular font-semibold">{j.weight.toFixed(1)}×</td>
                   <td className="py-2.5 pl-3">
                     {j.warnings.length === 0 ? (
-                      <span style={{ color: '#22C55E' }}>Eerlijk en in balans</span>
+                      <span style={{ color: '#22C55E' }}>Niets opvallends</span>
                     ) : (
                       <div className="space-y-1">
                         {j.warnings.map((w, idx) => (

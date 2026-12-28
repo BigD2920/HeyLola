@@ -87,9 +87,6 @@ export interface ManagerSeatStatus {
   isInvaller: boolean;
   invallerReason?: string;
   callsToday: number;
-  dailyLimit: number;
-  cooldownUntil: string | null;
-  status: 'actief' | 'invaller' | 'cooldown';
 }
 
 export interface ApprovalRecord {
@@ -137,7 +134,7 @@ export interface CitrepCandidate {
   family: string;
   totalScore: number | null; // null => "N/B" (< 5 judgements)
   judgementCount: number;
-  status: 'beschikbaar' | 'cooldown' | 'invaller' | 'uit';
+  status: string;
   trend7d: number[];
   trend30d: number[];
   byTaskType: Record<string, number | null>;
@@ -156,7 +153,6 @@ export interface JuryEvaluator {
   judgements: number;
   averageScore: number;
   spread: number;
-  calibrationScore: number;
   weight: number;
   warnings: string[];
 }
@@ -195,7 +191,7 @@ export interface LolaSettings {
 
 export interface StatusResponse {
   killSwitch: boolean;
-  geminiConfigured: boolean;
+  aiConfigured: boolean;
   settings: LolaSettings;
   managers: ManagerSeatStatus[];
   pendingApprovalsCount: number;

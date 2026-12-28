@@ -1,24 +1,7 @@
-import { GoogleGenAI } from '@google/genai';
 import type { ChatMessage, RouteType, TaskRecord, WorkflowStep } from '../src/types.ts';
-import {
-  appendAudit,
-  db,
-  getManagerSeats,
-  getMemories,
-  getProviders,
-  isKillSwitchActive,
-} from './db.ts';
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error('GEMINI_API_KEY is niet geconfigureerd. Controleer Settings > Secrets.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
+import { appendAudit, db, getManagerSeats, getMemories, isKillSwitchActive } from './db.ts';
+import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
+import type { AiAnswer } from './ai.ts';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -50,16 +33,16 @@ export function checkPolicyRisk(prompt: string): RiskyActionCheck | null {
     return {
       isRisky: true,
       toolName: 'mail_verzenden',
-      title: 'Concept-mail klaar — verzenden vereist jouw klik',
-      description: 'Lola heeft een concept opgesteld, maar verstuurt nooit automatisch e-mails of sollicitaties. Klik op Goed om akkoord te geven of op Nee om te annuleren.',
+      title: 'Concept-mail klaar om na te kijken',
+      description: 'Lola schreef alleen een concept. Met Goed keur je de tekst goed; versturen doe je zelf, want Lola heeft nog geen koppeling met je mail.',
     };
   }
   if (/(betaal|overschrijf|factuur betalen|bestel|koop)/.test(lower)) {
     return {
       isRisky: true,
       toolName: 'betaling_bevestigen',
-      title: 'Betaling of bestelling geblokkeerd zonder akkoord',
-      description: 'Financiële acties worden nooit automatisch uitgevoerd. Controleer het voorstel en klik op Goed of Nee.',
+      title: 'Betaling of bestelling: alleen een voorstel',
+      description: 'Lola kan niet betalen of bestellen. Met Goed keur je het voorstel goed; uitvoeren doe je zelf.',
     };
   }
   if (/(verwijder|wis|delete|leegmaken|opschonen)/.test(lower) && /(bestand|map|alles|gegevens|mail|agenda|drive)/.test(lower)) {
@@ -67,7 +50,7 @@ export function checkPolicyRisk(prompt: string): RiskyActionCheck | null {
       isRisky: true,
       toolName: 'verwijder_actie',
       title: 'Verwijderactie wacht op jouw goedkeuring',
-      description: 'Lola verwijdert nooit bestanden of gegevens zonder expliciete toestemming.',
+      description: 'Lola kan nog niets verwijderen. Met Goed keur je het voorstel goed; uitvoeren doe je zelf.',
     };
   }
   if (/(publiceer|post op|plaats online|deploy|zet live)/.test(lower)) {
@@ -75,7 +58,7 @@ export function checkPolicyRisk(prompt: string): RiskyActionCheck | null {
       isRisky: true,
       toolName: 'publiceren',
       title: 'Publiceren wacht op jouw goedkeuring',
-      description: 'Niets wordt openbaar geplaatst zonder jouw expliciete klik op Goed.',
+      description: 'Lola kan nog niets publiceren. Met Goed keur je het voorstel goed; plaatsen doe je zelf.',
     };
   }
   return null;
@@ -94,7 +77,7 @@ export async function routePrompt(prompt: string, forceMode?: RouteType): Promis
   if (forceMode) {
     return {
       soort: forceMode,
-      naar: forceMode === 'denktank' ? '3 modellen + samenvatter' : forceMode === 'big_work' ? 'Stoel 1 + Stoel 2' : 'lola-fast (gemini-helium)',
+      naar: forceMode === 'denktank' ? '3 invalshoeken + samenvatter' : forceMode === 'big_work' ? 'Plan → uitwerking → controle' : 'Eén gratis AI',
       waarom: `Handmatig gekozen modus: ${forceMode}`,
       via: 'regels',
       durationMs: Date.now() - t0,
@@ -109,7 +92,7 @@ export async function routePrompt(prompt: string, forceMode?: RouteType): Promis
   ) {
     return {
       soort: 'denktank',
-      naar: '3 AI-families + Nederlandse samenvatter',
+      naar: '3 invalshoeken + samenvatter',
       waarom: 'Vraag om mening, afweging of vergelijking',
       via: 'regels',
       durationMs: Math.max(1, Date.now() - t0),
@@ -123,7 +106,7 @@ export async function routePrompt(prompt: string, forceMode?: RouteType): Promis
   ) {
     return {
       soort: 'big_work',
-      naar: 'Stoel 1 (Plan) → Stoel 2 (Verdelen) → Werkers',
+      naar: 'Plan → uitwerking → controle',
       waarom: 'Groot werk, meervoudige stappen of risicovolle actie',
       via: 'regels',
       durationMs: Math.max(1, Date.now() - t0),
@@ -134,7 +117,7 @@ export async function routePrompt(prompt: string, forceMode?: RouteType): Promis
   if (prompt.length < 100) {
     return {
       soort: 'simple',
-      naar: 'lola-fast (gemini-helium)',
+      naar: 'Eén gratis AI',
       waarom: 'Korte directe vraag',
       via: 'regels',
       durationMs: Math.max(1, Date.now() - t0),
@@ -143,38 +126,20 @@ export async function routePrompt(prompt: string, forceMode?: RouteType): Promis
 
   // Stage 2: Fast model JSON router for ambiguous medium-length prompts
   try {
-    const ai = getAiClient();
-    const res = await ai.interactions.create({
-      model: 'gemini-helium',
+    const res = await askFirst(rankedProviders(), {
       input: `Classificeer deze gebruikersvraag voor Hey Lola: "${prompt}"`,
-      system_instruction:
-        'Je bent de router van Hey Lola. Kies exact één soort: "simple" (directe vraag), "denktank" (mening/vergelijking/advies), of "big_work" (groot plan, codeproject of riskante actie). Antwoord alleen in JSON.',
-      generation_config: { thinking_level: 'minimal' },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            soort: { type: 'string', enum: ['simple', 'denktank', 'big_work'] },
-            naar: { type: 'string' },
-            waarom: { type: 'string' },
-          },
-          required: ['soort', 'naar', 'waarom'],
-        },
-      },
-      store: false,
+      system:
+        'Je bent de router van Hey Lola. Kies voor "soort" exact één waarde: "simple" (directe vraag), "denktank" (mening/vergelijking/advies) of "big_work" (groot plan, codeproject of riskante actie). Geef in "waarom" een korte Nederlandse reden.',
+      thinking: 'minimal',
+      json: true,
     });
-    const parsed = JSON.parse((res.output_text || '{}').trim()) as {
-      soort?: RouteType;
-      naar?: string;
-      waarom?: string;
-    };
-    if (parsed.soort === 'simple' || parsed.soort === 'denktank' || parsed.soort === 'big_work') {
+    const parsed = parseJsonObject(res.text);
+    const soort = parsed?.soort;
+    if (soort === 'simple' || soort === 'denktank' || soort === 'big_work') {
       return {
-        soort: parsed.soort,
-        naar: parsed.naar || 'lola-fast',
-        waarom: parsed.waarom || 'Geclassificeerd door snelle router',
+        soort,
+        naar: `Gekozen door ${res.model}`,
+        waarom: typeof parsed?.waarom === 'string' ? parsed.waarom : 'Geclassificeerd door de router',
         via: 'model',
         durationMs: Date.now() - t0,
       };
@@ -185,17 +150,11 @@ export async function routePrompt(prompt: string, forceMode?: RouteType): Promis
 
   return {
     soort: 'simple',
-    naar: 'lola-fast (gemini-helium)',
+    naar: 'Eén gratis AI',
     waarom: 'Standaard terugval op regels',
     via: 'regels',
     durationMs: Date.now() - t0,
   };
-}
-
-function recordUsage(model: string, tokensIn: number, tokensOut: number) {
-  db.prepare(
-    'UPDATE usage SET requests_today = requests_today + 1, tokens_today = tokens_today + ?, updated_at = ? WHERE model = ?'
-  ).run(tokensIn + tokensOut, nowIso(), model);
 }
 
 function getMemoryContext(): string {
@@ -219,6 +178,8 @@ export async function handleChatTurn(
   if (isKillSwitchActive()) {
     throw new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
   }
+
+  if (usableProviders().length === 0) throw new Error(noAiMessage());
 
   const tsStart = nowIso();
   const cleanPrompt = prompt.trim();
@@ -273,7 +234,7 @@ export async function handleChatTurn(
       label: 'Vraag ontvangen',
       who: 'Gebruiker',
       status: 'done',
-      durationMs: 4,
+      durationMs: 0,
       tokens: estimateTokens(cleanPrompt),
       inputSummary: cleanPrompt.slice(0, 140),
       outputSummary: 'Doorgestuurd naar Lola Router',
@@ -296,12 +257,13 @@ export async function handleChatTurn(
     timestamp: nowIso(),
   });
 
-  const ai = getAiClient();
   const memoryCtx = getMemoryContext();
   const riskyCheck = checkPolicyRisk(cleanPrompt);
 
+  const withHistory = (text: string) => (historyText ? `Eerder gesprek:\n${historyText}\n\nNieuwe vraag: ${text}` : text);
+
   let fullAnswer = '';
-  let sourceModel = 'gemini-helium';
+  let sourceModel = '';
   let totalLatency = route.durationMs;
   let totalTokensOut = 0;
   let pendingApprovalId: number | null = null;
@@ -309,27 +271,23 @@ export async function handleChatTurn(
 
   if (route.soort === 'simple') {
     const t0 = Date.now();
-    const res = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: historyText ? `Eerder gesprek:\n${historyText}\n\nNieuwe vraag: ${cleanPrompt}` : cleanPrompt,
-      system_instruction: `Je bent Lola, een warme, heldere en betrouwbare persoonlijke spraakassistent in het Nederlands (Vlaams/Nederlands natuurlijk).
+    const res = await askFirst(rankedProviders(), {
+      input: withHistory(cleanPrompt),
+      system: `Je bent Lola, een warme, heldere en betrouwbare persoonlijke spraakassistent in het Nederlands (Vlaams/Nederlands natuurlijk).
 ${memoryCtx}
-Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinken bij voorlezen, maar geef volledige waarde zonder vakjargon.`,
-      generation_config: { thinking_level: 'low' },
-      store: false,
+Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinken bij voorlezen, maar geef volledige waarde zonder vakjargon. Weet je iets niet zeker, zeg dat dan.`,
     });
     const dur = Date.now() - t0;
-    fullAnswer = (res.output_text || 'Ik kon geen antwoord opstellen. Probeer het opnieuw.').trim();
+    fullAnswer = res.text;
     totalLatency += dur;
     totalTokensOut = estimateTokens(fullAnswer);
-    sourceModel = 'gemini-helium';
-    recordUsage('gemini-helium', estimateTokens(cleanPrompt), totalTokensOut);
+    sourceModel = res.model;
 
     steps.push({
       id: `step-worker-${Date.now()}`,
       column: 'Werkers',
       label: 'Snel antwoord gemaakt',
-      who: 'gemini-helium (lola-fast)',
+      who: res.model,
       status: 'done',
       durationMs: dur,
       tokens: totalTokensOut,
@@ -338,47 +296,49 @@ Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinke
       timestamp: nowIso(),
     });
   } else if (route.soort === 'denktank') {
-    // 3 distinct perspectives in parallel + 4th Dutch synthesizer
+    // 3 invalshoeken tegelijk, over zoveel verschillende AI-families als er beschikbaar zijn
     const t0 = Date.now();
     const lenses = [
       {
-        name: 'Perspectief A (Analytisch · Gemini)',
+        name: 'Analytisch',
         instruction: 'Geef een nuchtere, gestructureerde analyse in max 3 korte Nederlandse zinnen met focus op feiten en kwaliteit.',
       },
       {
-        name: 'Perspectief B (Pragmatisch · Llama-stijl)',
+        name: 'Pragmatisch',
         instruction: 'Geef een praktisch, tijd- en kostenbewust advies in max 3 korte Nederlandse zinnen.',
       },
       {
-        name: 'Perspectief C (Kritisch · Qwen-stijl)',
+        name: 'Kritisch',
         instruction: 'Benoem het belangrijkste risico of tegenargument in max 3 korte Nederlandse zinnen.',
       },
     ];
 
-    const perspectives = await Promise.all(
-      lenses.map(async (lens) => {
-        const lt0 = Date.now();
-        const r = await ai.interactions.create({
-          model: 'gemini-helium',
-          input: cleanPrompt,
-          system_instruction: lens.instruction,
-          generation_config: { thinking_level: 'minimal' },
-          store: false,
-        });
-        return {
-          name: lens.name,
-          text: (r.output_text || '').trim(),
-          ms: Date.now() - lt0,
-        };
+    const ranked = rankedProviders();
+    const team = ranked.filter((p, i) => ranked.findIndex((q) => q.family === p.family) === i).slice(0, 3);
+
+    const settled = await Promise.all(
+      lenses.map(async (lens, i) => {
+        // Valt het gekozen model uit, dan neemt een ander over.
+        const own = team[i % team.length];
+        const order = [own, ...team.filter((p) => p !== own)];
+        try {
+          const a = await askFirst(order, { input: withHistory(cleanPrompt), system: lens.instruction, thinking: 'minimal' });
+          return { name: `${lens.name} · ${a.model}`, model: a.model, text: a.text };
+        } catch {
+          return null;
+        }
       })
     );
+    const perspectives = settled.filter((p) => p !== null);
+    if (perspectives.length === 0) throw new Error(noAiMessage());
+    const usedModels = [...new Set(perspectives.map((p) => p.model))];
 
     const parallelDur = Date.now() - t0;
     steps.push({
       id: `step-thinktank-${Date.now()}`,
       column: 'Werkers',
-      label: 'Denktank (3 invalshoeken)',
-      who: '3 modellen parallel',
+      label: `Denktank (${perspectives.length} invalshoeken)`,
+      who: usedModels.join(', '),
       status: 'done',
       durationMs: parallelDur,
       tokens: perspectives.reduce((acc, p) => acc + estimateTokens(p.text), 0),
@@ -388,66 +348,61 @@ Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinke
     });
 
     const tSynth = Date.now();
-    const synthInput = `Vraag van de gebruiker: ${cleanPrompt}\n\nInbreng van 3 AI-invalshoeken:\n${perspectives
+    const synthInput = `Vraag van de gebruiker: ${cleanPrompt}\n\nInbreng van ${perspectives.length} invalshoeken:\n${perspectives
       .map((p, i) => `${i + 1}. ${p.name}:\n${p.text}`)
       .join('\n\n')}`;
 
-    const synthRes = await ai.interactions.create({
-      model: 'gemini-helium',
+    const synthRes = await askFirst(rankedProviders(), {
       input: synthInput,
-      system_instruction: `Je bent de Nederlandse samenvatter van Hey Lola's Denktank.
+      system: `Je bent de Nederlandse samenvatter van Hey Lola's Denktank.
 Begin met een heldere conclusie van maximaal 3 zinnen.
-Voeg daarna een korte witregel toe en vat de 3 invalshoeken puntsgewijs samen (elk 1 zin), zodat de gebruiker op "Meer" kan klikken voor alle details.`,
-      generation_config: { thinking_level: 'low' },
-      store: false,
+Voeg daarna een korte witregel toe en vat elke invalshoek puntsgewijs samen (elk 1 zin), zodat de gebruiker op "Meer" kan klikken voor alle details.`,
     });
     const synthDur = Date.now() - tSynth;
-    fullAnswer = (synthRes.output_text || perspectives.map((p) => p.text).join('\n\n')).trim();
+    fullAnswer = synthRes.text;
     totalLatency += parallelDur + synthDur;
     totalTokensOut = estimateTokens(fullAnswer);
-    sourceModel = 'Denktank (3× + gemini-helium)';
-    recordUsage('gemini-helium', estimateTokens(synthInput), totalTokensOut);
+    sourceModel = `Denktank: ${usedModels.join(', ')}`;
 
     steps.push({
       id: `step-control-${Date.now()}`,
       column: 'Controle',
       label: 'Nederlands samengevat',
-      who: 'Samenvatter (4e model)',
+      who: `Samenvatter: ${synthRes.model}`,
       status: 'done',
       durationMs: synthDur,
       tokens: totalTokensOut,
-      inputSummary: '3 parallelle antwoorden vergeleken',
+      inputSummary: `${perspectives.length} antwoorden vergeleken`,
       outputSummary: makeShortAnswer(fullAnswer),
       timestamp: nowIso(),
     });
   } else {
-    // BIG WORK: Seat 1 (Plan) -> Seat 2 (Distribute) -> Workers -> Control (+ Approval if risky)
-    const seats = getManagerSeats();
-    const seat1 = seats[0];
-    const seat2 = seats[1];
+    // GROOT WERK: stoel 1 plant, een werker werkt uit, stoel 2 kijkt echt na (+ goedkeuring bij risico)
+    const [seat1, seat2] = getManagerSeats();
+    const seatFirst = (name: string) => {
+      const list = rankedProviders();
+      return [...list.filter((p) => p.model === name), ...list.filter((p) => p.model !== name)];
+    };
 
     const tPlan = Date.now();
-    const planRes = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: cleanPrompt,
-      system_instruction: `Je bent Stoel 1 (${seat1.activeName}${seat1.isInvaller ? ' — invaller actief' : ''}) voor Hey Lola.
+    const planRes = await askFirst(seatFirst(seat1.activeName), {
+      input: withHistory(cleanPrompt),
+      system: `Je bent stoel 1 (plan) van Hey Lola.
 Maak een kort, concreet plan van aanpak in 3 korte stappen (Nederlands). Vermeld ook of een stap goedkeuring vereist.`,
-      generation_config: { thinking_level: 'low' },
-      store: false,
     });
     const planDur = Date.now() - tPlan;
-    const planText = (planRes.output_text || '1. Analyseer doel. 2. Werk concept uit. 3. Controleer op risico.').trim();
+    const planText = planRes.text;
 
     db.prepare(
       `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
        VALUES (?, ?, ?, 'plan', 'ok', ?, NULL, ?)`
-    ).run(1, seat1.activeName, seat1.isInvaller ? 1 : 0, planDur, nowIso());
+    ).run(1, planRes.model, 1, planDur, nowIso());
 
     steps.push({
       id: `step-mgmt-${Date.now()}`,
       column: 'Management',
-      label: seat1.isInvaller ? `Plan via invaller` : `Plan via ${seat1.activeName}`,
-      who: `Stoel 1: ${seat1.activeName}${seat1.isInvaller ? ' (invaller)' : ''} · Stoel 2: ${seat2.activeName}${seat2.isInvaller ? ' (invaller)' : ''}`,
+      label: 'Plan gemaakt',
+      who: `Stoel 1: ${planRes.model} (invaller voor ${seat1.primaryName})`,
       status: 'done',
       durationMs: planDur,
       tokens: estimateTokens(planText),
@@ -456,40 +411,73 @@ Maak een kort, concreet plan van aanpak in 3 korte stappen (Nederlands). Vermeld
       timestamp: nowIso(),
     });
 
-    db.prepare(
-      `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
-       VALUES (?, ?, ?, 'verdelen', 'ok', ?, NULL, ?)`
-    ).run(2, seat2.activeName, seat2.isInvaller ? 1 : 0, 120, nowIso());
-
     // Worker executes the actual draft/work
     const tWork = Date.now();
-    const workRes = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: `Opdracht: ${cleanPrompt}\n\nPlan van Stoel 1:\n${planText}`,
-      system_instruction: `Je bent de uitvoerende werker van Hey Lola. Werk de opdracht netjes en direct bruikbaar uit in het Nederlands.
+    const workRes = await askFirst(rankedProviders(), {
+      input: `Opdracht: ${withHistory(cleanPrompt)}\n\nPlan:\n${planText}`,
+      system: `Je bent de uitvoerende werker van Hey Lola. Werk de opdracht netjes en direct bruikbaar uit in het Nederlands.
 ${memoryCtx}
 Begin met een korte samenvatting van maximaal 3 zinnen, gevolgd door een witregel en de volledige uitwerking.
-${riskyCheck ? 'BELANGRIJK: Maak alleen het veilige concept klaar en vermeld dat verzenden/uitvoeren wacht op een klik op Goed.' : ''}`,
-      generation_config: { thinking_level: 'medium' },
-      store: false,
+Jij kan zelf niets versturen, betalen, publiceren of verwijderen. Zeg nooit dat dat gebeurd is.
+${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert het daarna zelf uit.' : ''}`,
+      thinking: 'medium',
     });
     const workDur = Date.now() - tWork;
-    fullAnswer = (workRes.output_text || planText).trim();
+    fullAnswer = workRes.text;
     totalLatency += planDur + workDur;
     totalTokensOut = estimateTokens(fullAnswer);
-    sourceModel = `${seat1.activeName}${seat1.isInvaller ? ' (invaller)' : ''} + Werkers`;
-    recordUsage('gemini-helium', estimateTokens(cleanPrompt + planText), totalTokensOut);
+    sourceModel = workRes.model;
 
     steps.push({
       id: `step-work-${Date.now()}`,
       column: 'Werkers',
       label: 'Uitwerking afgerond',
-      who: 'Gratis AI-pool (gemini-helium)',
+      who: workRes.model,
       status: 'done',
       durationMs: workDur,
       tokens: totalTokensOut,
-      inputSummary: 'Subtaken verdeeld door Stoel 2',
+      inputSummary: 'Opdracht en plan van stoel 1',
       outputSummary: makeShortAnswer(fullAnswer),
+      timestamp: nowIso(),
+    });
+
+    // Echte controle door stoel 2, liefst een ander model dan de werker.
+    const tCheck = Date.now();
+    const others = seatFirst(seat2.activeName);
+    const checkers = [...others.filter((p) => p.family !== workRes.family), ...others.filter((p) => p.family === workRes.family)];
+    let check: AiAnswer | null = null;
+    try {
+      check = await askFirst(checkers, {
+        input: `Opdracht: ${cleanPrompt}\n\nUitwerking:\n${fullAnswer}`,
+        system:
+          'Je kijkt werk van een andere AI na. Zet in "goed" true als de uitwerking klopt en de opdracht volgt, anders false. Zet in "opmerking" in één korte Nederlandse zin wat er mis is of ontbreekt.',
+        json: true,
+      });
+    } catch {
+      // Geen controle mogelijk: dat tonen we eerlijk hieronder.
+    }
+    const verdict = check ? parseJsonObject(check.text) : null;
+    const checked = typeof verdict?.goed === 'boolean';
+    const remark = typeof verdict?.opmerking === 'string' ? verdict.opmerking : '';
+    const checkDur = Date.now() - tCheck;
+    totalLatency += checkDur;
+    if (check) {
+      db.prepare(
+        `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
+         VALUES (2, ?, 1, 'controle', 'ok', ?, NULL, ?)`
+      ).run(check.model, checkDur, nowIso());
+    }
+    if (checked && verdict?.goed === false && remark) fullAnswer += `\n\nOpmerking bij de controle: ${remark}`;
+    steps.push({
+      id: `step-check-${Date.now()}`,
+      column: 'Controle',
+      label: !checked ? 'Niet nagekeken' : verdict?.goed ? 'Nagekeken' : 'Opmerking gevonden',
+      who: check ? `Stoel 2: ${check.model} (invaller voor ${seat2.primaryName})` : 'Geen AI beschikbaar',
+      status: checked ? 'done' : 'error',
+      durationMs: checkDur,
+      tokens: check ? estimateTokens(check.text) : 0,
+      inputSummary: `Uitwerking van ${workRes.model}`,
+      outputSummary: checked ? remark || 'Geen opmerkingen.' : 'De controle gaf geen bruikbaar oordeel. Kijk het zelf na.',
       timestamp: nowIso(),
     });
 
@@ -514,27 +502,14 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het veilige concept klaar en vermeld dat
         id: `step-ctrl-${Date.now()}`,
         column: 'Controle',
         label: 'Wacht op jouw klik',
-        who: `Policy & Stoel 1 (${seat1.activeName})`,
+        who: 'Vaste veiligheidsregels',
         status: 'approval',
-        durationMs: 18,
+        durationMs: 0,
         tokens: 0,
         inputSummary: `Risicocontrole op tool: ${riskyCheck.toolName}`,
         outputSummary: riskyCheck.description,
         toolName: riskyCheck.toolName,
         approvalId: pendingApprovalId,
-        timestamp: nowIso(),
-      });
-    } else {
-      steps.push({
-        id: `step-ctrl-${Date.now()}`,
-        column: 'Controle',
-        label: 'Nagekeken & veilig',
-        who: `Stoel 1 (${seat1.activeName})`,
-        status: 'done',
-        durationMs: 24,
-        tokens: 0,
-        inputSummary: 'Kwaliteits- en veiligheidscontrole',
-        outputSummary: 'Geen risicovolle verzend- of verwijderactie gedetecteerd.',
         timestamp: nowIso(),
       });
     }
@@ -546,7 +521,7 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het veilige concept klaar en vermeld dat
     label: pendingApprovalId ? 'Concept getoond' : 'Antwoord klaar',
     who: sourceModel,
     status: pendingApprovalId ? 'approval' : 'done',
-    durationMs: 10,
+    durationMs: 0,
     tokens: totalTokensOut,
     inputSummary: `Route: ${route.soort}`,
     outputSummary: makeShortAnswer(fullAnswer),
@@ -611,56 +586,43 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het veilige concept klaar en vermeld dat
 }
 
 export async function runCitrepEvaluationRound() {
-  const providers = getProviders().filter((p) => p.enabled);
-  const candidate = providers[Math.floor(Math.random() * providers.length)] || providers[0];
-  const judges = providers.filter((p) => p.family !== candidate.family);
-  const judge = judges[0] || { model: 'llama-3.3-70b-versatile', family: 'llama' };
+  if (isKillSwitchActive()) throw new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
+  const pool = usableProviders();
+  const pick = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
+  if (new Set(pool.map((p) => p.family)).size < 2) {
+    throw new Error("Voor een eerlijke ronde zijn minstens 2 verschillende AI's met een sleutel nodig. Nu kan er niemand anders beoordelen.");
+  }
+  const candidate = pick(pool);
+  const judge = pick(pool.filter((p) => p.family !== candidate.family));
 
   const samplePrompts = [
     { type: 'Snel antwoord', q: 'Vat in 3 zinnen samen waarom rustpauzes helpen bij focuswerk.' },
     { type: 'Samenvatten', q: 'Geef de 3 kernregels voor een veilige thuiswerkplek.' },
     { type: 'Plan & structuur', q: 'Maak een kort stappenplan voor het voorbereiden van een sollicitatiegesprek.' },
   ];
-  const chosen = samplePrompts[Math.floor(Math.random() * samplePrompts.length)];
+  const chosen = pick(samplePrompts);
 
-  const ai = getAiClient();
-  const t0 = Date.now();
-  const candRes = await ai.interactions.create({
-    model: 'gemini-helium',
+  const answer = await askModel(candidate, {
     input: chosen.q,
-    system_instruction: 'Antwoord kort en natuurlijk in het Nederlands (max 3 zinnen).',
-    generation_config: { thinking_level: 'minimal' },
-    store: false,
+    system: 'Antwoord kort en natuurlijk in het Nederlands (max 3 zinnen).',
+    thinking: 'minimal',
   });
-  const latencyMs = Date.now() - t0;
-  const answerText = (candRes.output_text || '').trim();
+  const latencyMs = answer.latencyMs;
+  const answerText = answer.text;
 
-  const judgeRes = await ai.interactions.create({
-    model: 'gemini-helium',
+  const judged = await askModel(judge, {
     input: `Vraag: ${chosen.q}\nAntwoord van anonieme kandidaat: ${answerText}`,
-    system_instruction:
-      'Je bent een blinde Citrep-jurylid. Geef een eerlijke score van 1.0 tot 5.0 en één korte Nederlandse reden in JSON.',
-    generation_config: { thinking_level: 'minimal' },
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          score: { type: 'number' },
-          reason: { type: 'string' },
-        },
-        required: ['score', 'reason'],
-      },
-    },
-    store: false,
+    system:
+      'Je bent een blind jurylid. Zet in "score" een eerlijk cijfer van 1.0 tot 5.0 en in "reason" één korte Nederlandse reden. Gebruik de hele schaal.',
+    thinking: 'minimal',
+    json: true,
   });
-
-  const parsed = JSON.parse((judgeRes.output_text || '{"score":4.3,"reason":"Helder en beknopt antwoord."}').trim()) as {
-    score: number;
-    reason: string;
-  };
-  const clampedScore = Math.max(1, Math.min(5, Number(parsed.score) || 4.2));
+  const parsed = parseJsonObject(judged.text);
+  const score = Number(parsed?.score);
+  if (!parsed || !Number.isFinite(score) || score < 1 || score > 5) {
+    throw new Error(`${judge.model} gaf geen geldig cijfer. Er is niets opgeslagen.`);
+  }
+  const reason = typeof parsed.reason === 'string' ? parsed.reason : 'Geen reden gegeven.';
   const hardFacts = latencyMs < 1200 ? 4.6 : latencyMs < 2500 ? 4.2 : 3.6;
 
   db.prepare(
@@ -671,23 +633,23 @@ export async function runCitrepEvaluationRound() {
     judge.model,
     judge.family,
     chosen.type,
-    clampedScore,
+    score,
     hardFacts,
     latencyMs,
-    parsed.reason || 'Helder Nederlands antwoord.',
+    reason,
     answerText.slice(0, 140),
     nowIso()
   );
 
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_citrep_round', ?)").run(nowIso());
-  appendAudit('citrep_round', 'citrep', 'OK', `Blinde ronde: ${candidate.model} beoordeeld door ${judge.model} (${clampedScore}/5)`);
+  appendAudit('citrep_round', 'citrep', 'OK', `Blinde ronde: ${candidate.model} beoordeeld door ${judge.model} (${score}/5)`);
 
   return {
     candidate: candidate.model,
     judge: judge.model,
     taskType: chosen.type,
-    score: clampedScore,
-    reason: parsed.reason,
+    score,
+    reason,
     latencyMs,
   };
 }
