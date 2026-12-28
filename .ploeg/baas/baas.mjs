@@ -83,12 +83,24 @@ async function sluit(id) {
   git(repo, "worktree", "remove", "--force", map);
 }
 
+async function buiten(taakId, naam) { // wacht tot de app zelf klaar.md schrijft; daarna gewone controle en nakijkbeurt
+  const id = `${taakId}-${naam}`, map = `${wortel}\\${id}`;
+  if (!existsSync(map)) { const w = git(repo, "worktree", "add", "-b", `ai/${naam}/${id}-${Date.now().toString(36).slice(-4)}`, map, "ploeg/samen"); if (w.status) return log(`${id}: ${w.stderr.slice(-200)}`); koppel(map); }
+  const t = (staat.taken[taakId] ??= { pogingen: 0 }); delete t.hervat; Object.assign(t, { stand: "wacht op start met de hand", wie: naam, sessie: id, fout: "" }); bewaar();
+  for (;;) {
+    if (existsSync(`${map}\\.ploeg\\klaar.md`)) break;
+    if (gewijzigd(map).length && t.stand !== "bezig") { t.stand = "bezig"; bewaar(); }
+    if (js("extern.json", {})[taakId] !== naam) { t.stand = "klaargezet"; if (gewijzigd(map).length) t.hervat = id; return; }
+    await slaap(20_000);
+  }
+  sessies.set(id, { lid: { id: naam, agent: "extern", model: naam, familie: naam }, map, loop: Promise.resolve({ code: 0, uit: "" }) }); return id;
+}
 function hervat(taakId, lid) {
   const t = staat.taken[taakId], id = t?.hervat, map = `${wortel}\\${id}`; if (!id) return; delete t.hervat;
   if (!existsSync(map)) return;
   let ses; if (t.wie === lid.id) try { ses = /"sessionID":"(ses_\w+)"/.exec(readFileSync(`${hier}\\logs\\${id}.log`, "utf8"))?.[1]; } catch { /* geen log */ }
   koppel(map); sessies.set(id, { lid, map, ses }); log(`${id}: hervat door ${lid.id}`);
-  laat(id, `Dit werk werd onderbroken. Lees .ploeg/taken/${taakId}.md en kijk met git status en git diff wat er al is. Maak de taak helemaal af, begin niet opnieuw en stel geen vragen. Toegelaten opdrachten, een per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Schrijf .ploeg/klaar.md pas als alles groen is.${t.les ? ` Een eerdere poging werd hierom afgekeurd: ${t.les.slice(0, 1500)}` : ""}`);
+  laat(id, `Dit werk werd onderbroken. Lees .ploeg/taken/${taakId}.md en kijk met git status en git diff wat er al is. Maak de taak helemaal af, begin niet opnieuw en stel geen vragen. Toegelaten opdrachten, een per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Schrijf .ploeg/klaar.md pas als alles groen is.${t.les ? ` Een eerdere poging werd hierom afgekeurd: ${t.les.slice(0, 3300)}` : ""}`);
   return id;
 }
 async function controleer(map, taak) {
@@ -183,11 +195,23 @@ async function voegSamen(taakId, taak, map, bestanden, bouwer, na) {
   });
 }
 
+async function raad(taakId, taak, niet) { // de interim-manager schrijft geen code, alleen een betere aanpak
+  const lid = vrij([niet]) , t = staat.taken[taakId]; if (!lid) return;
+  bezig.set(lid.id, `manager ${taakId}`);
+  try {
+    const s = await start(lid, `manager-${taakId}`, `Interim-manager: ${taak.naam}`, `Je bent interim-manager. Lees .ploeg/skills/manager/SKILL.md (vooral deel 5, 6 en 7), .ploeg/taken/${taakId}.md en de code die erbij hoort. Deze taak mislukte al ${Math.floor(t.pogingen)} keer. Laatste redenen: <<<${(t.les ?? "").slice(0, 2500)}>>> Zoek de echte oorzaak. Wijzig geen code. Schrijf alleen .ploeg/klaar.md: eerst de oorzaak in twee zinnen, daarna hoogstens 10 genummerde stappen die een zwakke AI zonder vragen kan volgen, met bestandsnamen en de testen die moeten slagen. Maak de taak niet kleiner en zwak geen test af. Stel geen vragen.`, "ploeg/samen");
+    if (!s) return; await wacht(s); const p = `${wortel}\\${s}\\.ploeg\\klaar.md`;
+    if (existsSync(p)) { t.les = `Advies van interim-manager ${lid.id}:\n${readFileSync(p, "utf8").slice(0, 2500)}\n\n${(t.les ?? "").slice(0, 800)}`; t.raad = Math.floor(t.pogingen); punt(lid.id, 1); log(`interim-manager ${lid.id} gaf advies voor ${taakId}`); }
+    await sluit(s);
+  } finally { bezig.delete(lid.id); bewaar(); }
+}
 async function doe(taakId, taak, lid) {
-  const bestaand = hervat(taakId, lid);
+  { const t = staat.taken[taakId]; if (t?.les && t.pogingen >= 3 && Math.floor(t.pogingen) - (t.raad ?? 0) >= 3) await raad(taakId, taak, lid.familie); }
+  const bestaand = lid.agent === "extern" ? await buiten(taakId, lid.id) : hervat(taakId, lid);
+  if (lid.agent === "extern" && !bestaand) return;
   const t = (staat.taken[taakId] ??= { stand: "klaargezet", pogingen: 0 });
   Object.assign(t, { stand: "bezig", wie: lid.id, fout: "", nakijker: "", pogingen: t.pogingen + 1 }); bezig.set(lid.id, taakId); bewaar();
-  const vraag = `Lees .ploeg/taken/${taakId}.md en voer die taak helemaal uit. Stel geen vragen en stop pas als .ploeg/klaar.md geschreven is. Kijk eerst in .ploeg/skills/ of een ander al opschreef hoe iets moet. Toegelaten opdrachten, telkens één per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Al de rest wordt geweigerd: gebruik je eigen hulpmiddelen om bestanden te lezen, te zoeken en te schrijven. Leerde je iets dat een andere AI later kan hergebruiken? Schrijf het in .ploeg/skill.md in deze vorm: eerst --- dan name: korte-naam-met-streepjes, dan description: wanneer je dit gebruikt, dan ---, dan hoogstens 25 regels stappen. Alleen als het echt nuttig is.` + (t.les ? ` Een vorige poging werd afgekeurd om deze redenen, vermijd ze: ${t.les.slice(0, 1500)}` : "");
+  const vraag = `Lees .ploeg/taken/${taakId}.md en voer die taak helemaal uit. Stel geen vragen en stop pas als .ploeg/klaar.md geschreven is. Kijk eerst in .ploeg/skills/ of een ander al opschreef hoe iets moet. Toegelaten opdrachten, telkens één per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Al de rest wordt geweigerd: gebruik je eigen hulpmiddelen om bestanden te lezen, te zoeken en te schrijven. Leerde je iets dat een andere AI later kan hergebruiken? Schrijf het in .ploeg/skill.md in deze vorm: eerst --- dan name: korte-naam-met-streepjes, dan description: wanneer je dit gebruikt, dan ---, dan hoogstens 25 regels stappen. Alleen als het echt nuttig is.` + (t.les ? ` Een vorige poging werd afgekeurd om deze redenen, vermijd ze: ${t.les.slice(0, 3300)}` : "");
   try {
     const s = bestaand ?? (await start(lid, taakId, taak.naam, vraag, "ploeg/samen"));
     if (!s) { staat.pauze[lid.id] = Date.now() + 45 * 60_000; t.pogingen--; t.stand = "klaargezet"; return; }
@@ -214,6 +238,7 @@ async function doe(taakId, taak, lid) {
         } else fout.push(`De nakijker vond:\n${na.tekst}`);
       }
       t.fout = fout.join("\n"); t.stand = `terug, ronde ${ronde + 1}`; bewaar();
+      if (lid.agent === "extern") { t.les = t.fout; t.hervat = s; t.stand = "klaargezet"; const e = js("extern.json", {}); delete e[taakId]; writeFileSync(`${hier}\\extern.json`, JSON.stringify(e)); return; } // een gewone AI werkt de punten af
       const nu = vinger(map);
       if (ronde >= RONDES || (ronde && nu === gelijk)) { punt(lid.id, -2); t.les = t.fout; t.stand = t.pogingen >= KANSEN ? "VASTGELOPEN" : "klaargezet"; await sluit(s); return; }
       gelijk = nu; rmSync(`${map}\\.ploeg\\klaar.md`, { force: true });
@@ -234,10 +259,12 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   const taken = lees();
   if ((staat.deelname !== vandaag() || Date.now() - (staat.deelnameTijd ?? 0) > 3 * 3600_000) && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore", detached: true }).unref(); }
   const open = Object.entries(taken).filter(([id, t]) => !lopend.has(id) && !["klaar", "VASTGELOPEN"].includes(staat.taken[id]?.stand) && t.na.every((n) => staat.taken[n]?.stand === "klaar"));
+  const ext = js("extern.json", {});
   for (const [id, taak] of open) {
-    if (bezig.size >= TEGELIJK) break;
+    if (ext[id]) { pak(id, taak, { id: ext[id], agent: "extern", model: ext[id], familie: ext[id] }); continue; }
+    if (bezig.size >= TEGELIJK) continue;
     const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
-    const lid = zelf || vrij(); if (!lid) break;
+    const lid = zelf || vrij(); if (!lid) continue;
     if (!existsSync(`${repo}\\.ploeg\\taken\\${id}.md`)) { log(`geen opdracht voor ${id}`); continue; }
     pak(id, taak, lid); await slaap(4000);
   }
