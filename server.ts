@@ -25,6 +25,7 @@ import {
   syncMemoryMarkdown,
 } from './server/db.ts';
 import { handleChatTurn, runCitrepEvaluationRound } from './server/lola.ts';
+import { getAutostart, setAutostart } from './server/autostart.ts';
 import type { RouteType } from './src/types.ts';
 
 async function startServer() {
@@ -64,6 +65,7 @@ async function startServer() {
       settings: getSettings(),
       managers: getManagerSeats(),
       pendingApprovalsCount: pendingCount,
+      autostart: getAutostart(),
       activeSessionId,
     });
   });
@@ -272,6 +274,17 @@ async function startServer() {
   app.put('/api/settings', (req, res) => {
     const updated = saveSettings(req.body || {});
     res.json({ settings: updated });
+  });
+
+  app.post('/api/autostart', (req, res) => {
+    try {
+      const enabled = req.body?.enabled === true;
+      const autostart = setAutostart(enabled);
+      appendAudit('autostart', 'gebruiker', enabled ? 'AAN' : 'UIT', 'Automatisch opstarten met Windows');
+      res.json({ autostart });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Automatisch opstarten lukt niet.' });
+    }
   });
 
   app.post('/api/kill-switch', (req, res) => {

@@ -8,10 +8,10 @@ Persoonlijke spraakwerkplek in het Nederlands. Je praat of typt, Lola kiest de r
 
 Nodig: [Node.js](https://nodejs.org) 22.13 of nieuwer.
 
-1. `npm install`
-2. Kopieer `.env.example` naar `.env` en vul minstens één gratis sleutel in.
-3. `npm run build` en dan `npm start`
-4. Open <http://localhost:3000>. Praten werkt in Chrome of Edge.
+1. Dubbelklik op `start-lola.cmd` (Mac en Linux: `node scripts/start.mjs`). De eerste keer installeert ze zichzelf, daarna opent je browser.
+2. Vul in het bestand `.env` minstens één gratis sleutel in en start opnieuw. Het scherm zegt waar je die maakt.
+
+Praten werkt in Chrome of Edge. Sluit het zwarte venster om Lola te stoppen.
 
 Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm run build`.
 
@@ -26,7 +26,9 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. De browser kan je stem naar zijn eigen spraakdienst sturen |
 | Goedkeuringen | Keurt alleen de tekst goed. Lola verstuurt, betaalt en verwijdert niets |
 | Claude en Antigravity als managers | Nog niet. De twee beste gratis AI's vallen in |
-| Waakwoord "Hey Lola", automatisch opstarten, achtergrondrondes, skills | Nog niet. De knoppen staan uit |
+| Waakwoord "Hey Lola" | Gebouwd voor een open tabblad, standaard uit. Niet met een echte microfoon getest |
+| Starten met één klik, automatisch opstarten | Gebouwd. Getest op een Windows-machine van GitHub, niet op een gewone pc |
+| Achtergrondrondes, skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
 
@@ -37,6 +39,7 @@ scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts
 
 - `server/lola.ts`: router, denktank, groot werk, scorerondes, risicoregels.
 - `server/ai.ts`: **alle** AI-aanroepen. Het scherm toont altijd de AI die echt antwoordde.
+- `src/wakeWord.ts`: herkent "Hey Lola". `scripts/start.mjs`: start met één klik.
 - `server/db.ts`: opslag, scorebord, stoelen, noodstop. Modellen staan in `DEFAULT_PROVIDERS`.
 - `data/` blijft op je computer en gaat niet naar GitHub.
 

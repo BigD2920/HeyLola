@@ -21,3 +21,20 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Starten met één klik, in een map met spaties
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LOLA_GEEN_BROWSER: '1'
+        run: |
+          $map = Join-Path $env:RUNNER_TEMP 'map met spatie'
+          git clone -q . $map
+          $p = Start-Process cmd -ArgumentList '/c', "`"$map\start-lola.cmd`"" -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep 2
+            try { $s = Invoke-RestMethod http://localhost:3000/api/status -TimeoutSec 2; $ok = $null -ne $s.killSwitch; if ($ok) { break } } catch {}
+          }
+          taskkill /T /F /PID $p.Id
+          if (-not $ok) { throw 'Lola startte niet via start-lola.cmd' }
+          exit 0

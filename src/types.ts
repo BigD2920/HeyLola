@@ -182,7 +182,6 @@ export interface LolaSettings {
   wakeWordEnabled: boolean;
   ttsEnabled: boolean;
   citrepBackground: boolean;
-  autostart: boolean;
   language: string;
   activeProject: string;
   projects: string[];
@@ -192,6 +191,7 @@ export interface LolaSettings {
 export interface StatusResponse {
   killSwitch: boolean;
   aiConfigured: boolean;
+  autostart: { supported: boolean; enabled: boolean };
   settings: LolaSettings;
   managers: ManagerSeatStatus[];
   pendingApprovalsCount: number;

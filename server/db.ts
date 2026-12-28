@@ -165,7 +165,6 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   wakeWordEnabled: false,
   ttsEnabled: true,
   citrepBackground: false,
-  autostart: false,
   language: 'nl-BE',
   activeProject: 'Persoonlijk',
   projects: ['Persoonlijk', 'Sollicitaties', 'Huis & Admin'],
@@ -377,8 +376,8 @@ function cleanDemoData() {
         ('llama-3.3-70b-versatile', 'qwen-2.5-72b:free', 'deepseek-r1:free', 'mistral-small-3.1:free');
     `);
     insertDefaultProviders();
-    const { wakeWordEnabled, citrepBackground, autostart } = DEFAULT_SETTINGS;
-    saveSettings({ wakeWordEnabled, citrepBackground, autostart });
+    const { wakeWordEnabled, citrepBackground } = DEFAULT_SETTINGS;
+    saveSettings({ wakeWordEnabled, citrepBackground });
     appendAudit('opschoning', 'systeem', 'OK', `Verzonnen scores en verbruik verwijderd; kopie: ${path.basename(backup)}`);
   }
   db.exec('PRAGMA user_version = 1');
