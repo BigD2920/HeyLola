@@ -31,7 +31,8 @@ Altijd: geen pull request, niets op `main` of `ploeg/samen`, niets betaalds, gee
 | 5b-uitdelen | Stap 5b: taken uitdelen | 1-programma, 4-toestemming, 5a-taken | `server/(uitdelen of nakijken).ts` `tests/(uitdelen of nakijken).*.(test.ts of mjs)` |
 | 5c-koppelen | Stap 5c: alles aan Lola koppelen | 5b-uitdelen, 8b-rondes | `server.ts` `server/(lola of db of taken of uitdelen of toestemming).ts` `src/(types.ts of App.tsx of components/(ApprovalCard of SettingsView).tsx)` `tests/.*.(test.ts of mjs)` `README.md` |
 | 7-meekijken | Stap 7: meekijken | 5c-koppelen | `server.ts` `server/(db of lola).ts` `src/(types.ts of App.tsx of meekijken.ts of components/[A-Za-z]+.tsx)` `tests/.*.test.ts` `README.md` |
-| 9-stresstest | Stap 9: stresstest | 7-meekijken | `scripts/stress.*.(ts of mjs)` `tests/.*.(test.ts of mjs)` `package.json` `README.md` `server/[a-z]+.ts` `server.ts` |
+| 12-apps | Stap 12: tabblad met je apps | 7-meekijken | `server.ts` `server/(db of apps of lola).ts` `src/(types.ts of App.tsx of components/[A-Za-z]+.tsx)` `tests/.*.test.ts` `README.md` |
+| 9-stresstest | Stap 9: stresstest | 12-apps | `scripts/stress.*.(ts of mjs)` `tests/.*.(test.ts of mjs)` `package.json` `README.md` `server/[a-z]+.ts` `server.ts` |
 | x-1-programma | Foutenjacht Stap 1: AI-programma starten | 1-programma | `tests/extra-1-programma.test.ts` `server/programma.ts` |
 | x-4-toestemming | Foutenjacht Stap 4: toestemming | 4-toestemming | `tests/extra-4-toestemming.test.ts` `server/toestemming.ts` |
 | x-5a-taken | Foutenjacht Stap 5a: takenlijst | 5a-taken | `tests/extra-5a-taken.test.ts` `server/taken.ts` |

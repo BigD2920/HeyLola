@@ -51,15 +51,17 @@ const vinger = (map) => createHash("sha1").update(gewijzigd(map).map((f) => f + 
 
 // Zonder venster en zonder vragen: wat niet in regels.json is toegelaten, wordt door het programma zelf geweigerd.
 const bin = { kilocode: `${process.env.APPDATA}\\npm\\node_modules\\@kilocode\\cli\\node_modules\\@kilocode\\cli-windows-x64\\bin\\kilo.exe`, opencode: `${process.env.APPDATA}\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe` };
-const sessies = new Map(), STIL = 4 * 60_000, VAST = /gratis limiet op|stond te lang stil|temporarily rate-limited|sign up for free|need to sign up/;
-const rust = (lid, min) => { for (const l of lid.agent === "opencode" && min === 20 ? ploeg().filter((x) => x.agent === "opencode") : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + min * 60_000); }; // de gratis limiet van OpenCode geldt voor al zijn modellen samen
+const sessies = new Map(), STIL = 4 * 60_000, VAST = /gratis limiet op|Free model usage limit reached|Free usage limit|Kilo Gateway is unavailable|stond te lang stil|temporarily rate-limited|sign up for free|need to sign up/;
+const rust = (lid, min) => { for (const l of min === 20 ? ploeg().filter((x) => x.agent === lid.agent) : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + min * 60_000); }; // de gratis limiet geldt per programma voor al zijn modellen samen
 const ocLimiet = (vanaf) => { try { return readFileSync(`${process.env.USERPROFILE}\\.local\\share\\opencode\\log\\opencode.log`, "utf8").slice(-60_000).split("\n").some((r) => /Free usage limit reached/.test(r) && Date.parse(/timestamp=(\S+)/.exec(r)?.[1]) > vanaf); } catch { return false; } };
+// Een nakijker mag enkel zijn opdracht lezen, verder niets. Zo kost een beurt een paar stappen in plaats van dertig.
+const KIJKREGELS = JSON.stringify({ permission: { "*": "deny", read: { "*": "deny", "*opdracht.md": "allow" }, edit: "deny", glob: "deny", grep: "deny", list: "deny", bash: "deny", task: "deny", webfetch: "deny", websearch: "deny", external_directory: "deny" } });
 function laat(id, tekst, minuten = 50) {
   const s = sessies.get(id); writeFileSync(`${s.map}\\.ploeg\\opdracht.md`, tekst);
   const stil = id.startsWith("nakijken-") ? 3 * 60_000 : STIL;
   const keer = (n) => new Promise((klaar) => {
     const begin = Date.now(); let uit = "", laatst = begin, reden = "";
-    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json` } });
+    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), id.startsWith("nakijken-") ? "Lees .ploeg/opdracht.md helemaal en antwoord dan meteen in tekst met je oordeel. Je hebt geen andere hulpmiddelen." : "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json`, ...(id.startsWith("nakijken-") ? { KILO_CONFIG_CONTENT: KIJKREGELS, OPENCODE_CONFIG_CONTENT: KIJKREGELS } : {}) } });
     const lees = (d) => { laatst = Date.now(); uit = (uit + d).slice(-200_000); appendFileSync(`${hier}\\logs\\${id}.log`, d); s.ses ??= /"sessionID":"(ses_\w+)"/.exec(uit)?.[1]; };
     k.stdout.on("data", lees); k.stderr.on("data", lees);
     const kijk = setInterval(() => {
@@ -67,7 +69,7 @@ function laat(id, tekst, minuten = 50) {
       if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"], { windowsHide: true }); }
     }, 15_000);
     k.on("error", (e) => { clearInterval(kijk); klaar({ code: 1, uit: String(e) }); });
-    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op") rust(s.lid, 20); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
+    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op" || /Free model usage limit reached|Free usage limit/.test(uit.slice(-6000))) { rust(s.lid, 20); log(`${s.lid.agent}: gratis limiet op, hele programma 20 minuten rust`); } else if (/Kilo Gateway is unavailable/.test(uit.slice(-6000))) rust(s.lid, 3); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
       if (!reden && n < 6 && /Another Kilo account operation is running/.test(uit.slice(-3000))) return void slaap(4000 + Math.random() * 12_000).then(() => keer(n + 1)).then(klaar); // twee Kilo's tegelijk: even wachten en opnieuw
       klaar({ code: code ?? 1, uit: `${uit}\n${reden}` }); });
   });
@@ -164,7 +166,7 @@ Antwoord meteen in gewone tekst, schrijf geen bestand:
 - een laatste regel, eerlijk en niet naar boven afgerond: SCORES {"code-correctheid":0,"code-kwaliteit":0,"code-veiligheid":0,"tests-dekking":0,"tests-kwaliteit":0,"sterkte":"een zin","verbeterpunt":"een zin","bewijs":"welke functies je narekende"} met elk getal van 0 tot 100.
 
 ######## DE TAAK
-${lees(`${map}\\.ploeg\\taken\\${taakId}.md`)}
+${lees(`${map}\\.ploeg\\taken\\${taakId}.md`).replace(/^[\s\S]*?\n(?=Taak:)/, "")}
 
 ######## DEEL VAN HET BOUWPLAN
 ${stap.slice(0, 5000)}
@@ -253,7 +255,7 @@ async function raad(taakId, taak, niet) { // de interim-manager schrijft geen co
   } finally { bezig.delete(lid.id); bewaar(); }
 }
 async function doe(taakId, taak, lid) {
-  { const t = staat.taken[taakId]; if (t?.les && t.pogingen >= 3 && Math.floor(t.pogingen) - (t.raad ?? 0) >= 3) await raad(taakId, taak, lid.familie); }
+  { const t = staat.taken[taakId]; if (t?.les && t.pogingen >= 6 && Math.floor(t.pogingen) - (t.raad ?? 0) >= 3) await raad(taakId, taak, lid.familie); }
   const bestaand = lid.agent === "extern" ? await buiten(taakId, lid.id) : hervat(taakId, lid);
   if (lid.agent === "extern" && !bestaand) return;
   const t = (staat.taken[taakId] ??= { stand: "klaargezet", pogingen: 0 });
@@ -317,7 +319,7 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   const ext = js("extern.json", {});
   for (const [id, taak] of open) {
     if (ext[id]) { pak(id, taak, { id: ext[id], agent: "extern", model: ext[id], familie: ext[id] }); continue; }
-    if (taak.extra && (Object.values(staat.taken).some((t) => t.stand === "nakijken") || [...lopend].some((i) => i !== id && taken[i]?.extra))) continue; // de gratis limieten gaan eerst naar nakijken en echte stappen
+    if (taak.extra && [...lopend].some((i) => i !== id && !ext[i])) continue; // de gratis limieten gaan eerst naar nakijken en echte stappen
     if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
     const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
     const lid = zelf || vrij(); if (!lid) continue;

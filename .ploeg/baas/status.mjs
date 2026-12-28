@@ -18,11 +18,12 @@ export function schrijfStatus(staat, ploeg) {
     top[id] = p === 100 ? 100 : Math.max(p, Math.min(99, top[id] ?? 0));
     stappen.push({ naam: (taak.naam ?? id).replace(/^Stap /, ""), p: top[id], zin, wie });
   }
+  top._pct = Math.max(top._pct ?? 0, Math.round(stappen.reduce((n, x) => n + x.p, 0) / Math.max(1, stappen.length))); // komt er een stap bij, dan blijft de balk staan in plaats van te zakken
   writeFileSync(`${hier}\\voortgang.json`, JSON.stringify(top));
   let laatste = 0; try { for (const f of readdirSync(`${hier}\\logs`)) laatste = Math.max(laatste, statSync(`${hier}\\logs\\${f}`).mtimeMs); } catch { /* nog geen logs */ }
   const pauze = Object.entries(staat.pauze ?? {}).filter(([id, v]) => v > nu && ploeg.some((l) => l.id === id)), bezig = (staat.nu ?? []).length;
   const extra = Object.entries(taken).filter(([, t]) => t.extra), a = js("accu.json", null);
-  const uit = { tijd: nu, laatste, pct: Math.round(stappen.reduce((s, x) => s + x.p, 0) / Math.max(1, stappen.length)), klaar: stappen.filter((x) => x.p === 100).length, totaal: stappen.length, bezig, ais: ploeg.length,
+  const uit = { tijd: nu, laatste, pct: top._pct, klaar: stappen.filter((x) => x.p === 100).length, totaal: stappen.length, bezig, ais: ploeg.length,
     wacht: pauze.length === ploeg.length ? `alle gratis limieten zijn even op, verder om ${uur(Math.min(...pauze.map(([, v]) => v)))}` : "", rust: pauze.length,
     accu: a && !a.laadt && nu - a.tijd < 900_000 ? a.pct : -1, fouten: `${extra.filter(([id]) => st[id]?.stand === "klaar").length} van ${extra.length}`, stappen };
   writeFileSync(`${hier}\\status.tmp`, JSON.stringify(uit)); renameSync(`${hier}\\status.tmp`, `${hier}\\status.json`);

@@ -140,11 +140,26 @@
     ],
     "test": true
   },
+  "12-apps": {
+    "naam": "Stap 12: tabblad met je apps",
+    "titel": "feat: tabblad Apps om je programma's te starten (stap 12)",
+    "na": [
+      "7-meekijken"
+    ],
+    "mag": [
+      "^server\\.ts$",
+      "^server/(db|apps|lola)\\.ts$",
+      "^src/(types\\.ts|App\\.tsx|components/[A-Za-z]+\\.tsx)$",
+      "^tests/.*\\.test\\.ts$",
+      "^README\\.md$"
+    ],
+    "test": true
+  },
   "9-stresstest": {
     "naam": "Stap 9: stresstest",
     "titel": "test: npm run stress met nagemaakte AI's (stap 9, #527)",
     "na": [
-      "7-meekijken"
+      "12-apps"
     ],
     "mag": [
       "^scripts/stress.*\\.(ts|mjs)$",
