@@ -100,6 +100,15 @@ function tekstOfLeeg(waarde: unknown): string | null {
   return typeof waarde === 'string' && waarde.trim().length > 0 ? waarde : null;
 }
 
+// Een naam zonder onzichtbare tekens en spaties eromheen, zodat "mimo " en "mimo" dezelfde AI zijn.
+function naamOfLeeg(waarde: unknown): string | null {
+  return typeof waarde === 'string' ? tekstOfLeeg(waarde.normalize('NFKC').replace(/\p{Cf}/gu, '').trim()) : null;
+}
+
+function zelfdeNaam(a: unknown, b: unknown): boolean {
+  return (naamOfLeeg(a)?.toLowerCase() ?? null) === (naamOfLeeg(b)?.toLowerCase() ?? null);
+}
+
 function controleerVeld(naam: string, waarde: unknown): Error | null {
   if (waarde === undefined || waarde === null) return null;
   if (typeof waarde !== 'string' || waarde.trim().length === 0) {
@@ -150,7 +159,7 @@ export class Taken {
       try {
         this.db.exec('ROLLBACK');
       } catch {
-        return undefined as T;
+        // de oorspronkelijke fout hieronder is belangrijker
       }
       throw fout;
     }
@@ -181,8 +190,11 @@ export class Taken {
       if (fout) return weiger(fout.message);
     }
 
-    let uitvoerder = opties.uitvoerder !== undefined ? tekstOfLeeg(opties.uitvoerder) : rij.uitvoerder;
-    let nakijker = opties.nakijker !== undefined ? tekstOfLeeg(opties.nakijker) : rij.nakijker;
+    if ((nieuweStand === 'nakijken' || nieuweStand === 'klaar') && rij.uitvoerder && opties.uitvoerder !== undefined && !zelfdeNaam(opties.uitvoerder, rij.uitvoerder)) {
+      return weiger('De uitvoerder kan niet meer wijzigen: zo zou iemand zijn eigen werk kunnen nakijken.');
+    }
+    let uitvoerder = opties.uitvoerder !== undefined && !zelfdeNaam(opties.uitvoerder, rij.uitvoerder) ? naamOfLeeg(opties.uitvoerder) : rij.uitvoerder;
+    let nakijker = opties.nakijker !== undefined ? naamOfLeeg(opties.nakijker) : rij.nakijker;
     let bewijs = opties.bewijs !== undefined ? tekstOfLeeg(opties.bewijs) : rij.bewijs;
     let pogingen = rij.pogingen;
     let herkansingen = rij.herkansingen;
@@ -212,7 +224,10 @@ export class Taken {
       bewijs = null;
     }
 
-    if (uitvoerder && nakijker && uitvoerder === nakijker) {
+    if ((nieuweStand === 'bezig' || nieuweStand === 'nakijken' || nieuweStand === 'klaar') && !naamOfLeeg(uitvoerder)) {
+      return weiger(`Een taak kan niet naar ${nieuweStand} zonder uitvoerder.`);
+    }
+    if (uitvoerder && nakijker && zelfdeNaam(uitvoerder, nakijker)) {
       return weiger('De nakijker mag nooit gelijk zijn aan de uitvoerder.');
     }
     if (nieuweStand === 'klaar') {
@@ -259,8 +274,8 @@ export class Taken {
     const rij: Rij = {
       id,
       opdracht: tekst,
-      uitvoerder: tekstOfLeeg(opties.uitvoerder),
-      nakijker: tekstOfLeeg(opties.nakijker),
+      uitvoerder: naamOfLeeg(opties.uitvoerder),
+      nakijker: naamOfLeeg(opties.nakijker),
       stand,
       pogingen: 0,
       herkansingen: 0,
@@ -275,7 +290,10 @@ export class Taken {
       ).run(id, rij.opdracht, rij.uitvoerder, rij.nakijker, 'klaargezet', 0, 0, gemaakt, gemaakt, rij.bewijs);
       this.log(id, null, 'klaargezet', 'systeem', 'AANGEMAAKT', 'taak aangemaakt');
       if (stand === 'klaargezet') return { ok: true, taak: alsTaak(rij) };
-      return this.pasStandToe(rij, stand, opties, 'systeem', 'taak aangemaakt in gevraagde stand');
+      const gezet = this.pasStandToe({ ...rij, stand: 'klaargezet' }, stand, opties, 'systeem', 'taak aangemaakt in gevraagde stand');
+      // Geweigerd: de weigering blijft in het logboek, maar er mag geen taak achterblijven die later toch wordt uitgevoerd.
+      if (!gezet.ok) this.db.prepare('DELETE FROM taken WHERE id = ?').run(id);
+      return gezet;
     });
     if (!uitkomst.ok) throw uitkomst.fout;
     return uitkomst.taak;
@@ -323,7 +341,7 @@ export class Taken {
   }
 
   neemVolgende(uitvoerder: string): Taak | null {
-    const naam = tekstOfLeeg(uitvoerder);
+    const naam = naamOfLeeg(uitvoerder);
     if (!naam) throw new Error('Een uitvoerder heeft een naam nodig.');
     return this.transactie<Taak | null>(() => {
       const beschikbaar =

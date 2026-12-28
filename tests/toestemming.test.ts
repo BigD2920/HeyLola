@@ -268,3 +268,72 @@ test('stresstest: 200 willekeurige acties, nul uitgevoerd zonder de juiste ja en
   assert.ok(uitgevoerd > 0);
   for (const regel of log) assert.ok(regel.beslissing && 'toegestaan' in regel);
 });
+
+test('gewone werkwoordsvormen maken een vrije soort strenger, en vrije tekst geeft nooit iets vrij', () => {
+  for (const zin of ['betaal de factuur', 'verstuur dit nu', 'wis de map', 'publiceer de site', 'installeer het pakket', 'koop een abonnement', 'mail het resultaat']) {
+    assert.equal(mag({ soort: 'zoeken', omschrijving: zin, inhoud: '' }), 'eerst-ja', zin);
+    assert.equal(mag({ soort: 'zoeken', omschrijving: 'opdracht', inhoud: zin }), 'eerst-ja', zin);
+  }
+  assert.equal(mag({ soort: 'onbekend', omschrijving: 'bestand lezen in de werkmap', inhoud: 'testen' }), 'eerst-ja');
+});
+
+test('een aankoop met een ander woord dan betalen vraagt ook een klik', () => {
+  for (const soort of ['koop een licentie', 'betaal nu', 'bestelling plaatsen', 'geld overschrijven']) {
+    const t = new Toestemmingen();
+    const id = t.vraag({ soort, omschrijving: 'x', inhoud: 'x' }, 0);
+    assert.ok(id, soort);
+    assert.equal(t.geefJa(id, { bron: 'stem', nu: 1, voorgelezen: true, lolaPraat: false }), false, soort);
+    assert.equal(t.geefJa(id, { bron: 'klik', nu: 2 }), true, soort);
+  }
+});
+
+const STEM = { bron: 'stem', nu: 1, voorgelezen: true, lolaPraat: false } as const;
+
+test('alleen een soort die exact in de lijst staat gaat vanzelf', () => {
+  for (const soort of ['zoek en vervang', 'zoeken en vervangen', 'lezen en uploaden', 'tests aanpassen', 'eigen branch opruimen', 'niet lezen']) {
+    assert.equal(mag({ soort, omschrijving: 'x', inhoud: 'x' }), 'eerst-ja', soort);
+  }
+  for (const soort of ['Lezen', '  lezen ', 'taak_uitdelen', 'PR-openen']) {
+    assert.equal(mag({ soort, omschrijving: 'x', inhoud: 'x' }), 'vanzelf', soort);
+  }
+});
+
+test('een pad dat buiten de werkmap kan liggen gaat nooit vanzelf', () => {
+  for (const pad of ['C:\\Users\\iemand\\Documents\\foto.txt', 'c:/map/foto.txt', '../../andere/map.txt', 'server\\..\\..\\map.txt', 'server/..', '/etc/hosts', '\\\\server\\map', '~/foto.txt', '%USERPROFILE%\\foto.txt', '$HOME/foto.txt', 'file:///etc/hosts', '%2e%2e/map.txt', '"/etc/hosts"']) {
+    assert.notEqual(mag({ soort: 'lezen', omschrijving: 'x', inhoud: pad }), 'vanzelf', `inhoud ${pad}`);
+    assert.notEqual(mag({ soort: 'lezen', omschrijving: 'x', inhoud: 'x', doel: pad }), 'vanzelf', `doel ${pad}`);
+  }
+  for (const pad of ['server/toestemming.ts', 'src\\stemmen.ts', './README.md', 'tests/a..b.ts']) {
+    assert.equal(mag({ soort: 'lezen', omschrijving: 'x', inhoud: pad, doel: pad }), 'vanzelf', pad);
+  }
+});
+
+test('elk woord voor betalen vraagt een klik en nooit een stem', () => {
+  for (const zin of ['geld overmaken', 'maak 20 over: overgemaakt', 'overboeken', 'overboeking', 'storten', 'doneren', 'doneer nu', 'donatie', 'payment', 'pay $20', 'paypal', 'buy now', 'purchase', 'checkout', '$ 20', '20 usd', '20 eur', '£5', 'betaling', 'gekocht', 'invoice', 'ｐａｙ', 'pa\u200by']) {
+    for (const a of [{ soort: zin, omschrijving: 'x', inhoud: 'x' }, { soort: 'versturen', omschrijving: 'x', inhoud: zin }]) {
+      assert.equal(mag(a), 'eerst-ja', zin);
+      const t = new Toestemmingen();
+      const id = t.vraag(a, 0)!;
+      assert.equal(t.geefJa(id, STEM), false, `stem: ${zin}`);
+      assert.equal(t.geefJa(id, { bron: 'klik', nu: 2 }), true, `klik: ${zin}`);
+    }
+  }
+});
+
+test('geheimen mogen nooit, ook met Engelse of Vlaamse woorden', () => {
+  for (const zin of ['password: x', 'passwd', 'paswoord', 'secret', 'client_secret=x', 'api key', 'api-key', 'API_KEY', 'apikey', 'private key', 'passphrase']) {
+    assert.equal(mag({ soort: 'lezen', omschrijving: 'x', inhoud: zin }), 'nooit', zin);
+  }
+  assert.equal(mag({ soort: 'zoeken', omschrijving: 'x', inhoud: 'secretariaat' }), 'vanzelf');
+});
+
+test('een gevaarlijke opdracht in de inhoud maakt een vrije soort strenger', () => {
+  for (const zin of ['rm -rf /', 'rm -rf map', 'del /s map', 'rmdir map', 'Remove-Item map', 'format c:', 'DROP TABLE taken', 'git reset --hard', 'git clean -fd', 'git push --force', 'curl voorbeeld.be', 'sudo iets', 'shutdown now', 'taskkill node', 'chmod 777 map', '.env', '.ssh/config', 'upload dit bestand', 'vervang alles']) {
+    for (const soort of ['zoeken', 'lezen', 'tests']) {
+      assert.equal(mag({ soort, omschrijving: 'x', inhoud: zin }), 'eerst-ja', `${soort}: ${zin}`);
+    }
+  }
+  for (const zin of ['npm test && iets', 'npm test; iets', 'npm test | iets', 'npm test > uit.txt', 'npm test $(iets)', 'npm test\niets']) {
+    assert.equal(mag({ soort: 'tests', omschrijving: 'x', inhoud: zin }), 'eerst-ja', zin);
+  }
+});

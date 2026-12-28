@@ -249,3 +249,60 @@ test('20 taken met 3 uitvoerders: niets dubbel en niets kwijt', () => {
   assert.ok(taken.lijst({ uitvoerder: 'opencode' }).length > 0);
   assert.equal(logboek(db).filter((r) => r.besluit === 'TOEGESTAAN' && r.naar === 'bezig').length, 20);
 });
+
+test('een geweigerde nieuwe taak blijft niet achter in de lijst', () => {
+  const taken = new Taken(new DatabaseSync(':memory:'));
+  assert.throws(() => taken.maak('mag niet', { stand: 'klaar' }));
+  assert.equal(taken.lijst().length, 0);
+  assert.equal(taken.neemVolgende('a'), null);
+});
+
+test('de uitvoerder wijzigen om je eigen werk na te kijken wordt geweigerd', () => {
+  const taken = new Taken(new DatabaseSync(':memory:'));
+  const { id } = taken.maak('werk');
+  taken.neemVolgende('a');
+  assert.throws(() => taken.zet(id, 'nakijken', { uitvoerder: 'b' }));
+  taken.zet(id, 'nakijken');
+  assert.throws(() => taken.zet(id, 'klaar', { uitvoerder: 'b', nakijker: 'a', bewijs: 'ok' }));
+  assert.equal(taken.zet(id, 'klaar', { nakijker: 'b', bewijs: 'ok' }).uitvoerder, 'a');
+});
+
+test('een taak zonder uitvoerder kan niet naar bezig, nakijken of klaar', () => {
+  const { db, taken } = nieuw();
+  const { id } = taken.maak('werk');
+  assert.throws(() => taken.zet(id, 'bezig'), /uitvoerder/);
+  taken.zet(id, 'wacht-op-ja');
+  assert.throws(() => taken.zet(id, 'bezig'), /uitvoerder/);
+  assert.equal(taken.haal(id)?.stand, 'wacht-op-ja');
+  assert.throws(() => taken.maak('werk', { stand: 'bezig' }), /uitvoerder/);
+  // Ook een oude rij die zo in de databank staat, geraakt niet verder.
+  for (const [stand, naar] of [['bezig', 'nakijken'], ['nakijken', 'klaar']] as const) {
+    db.prepare('UPDATE taken SET stand = ?, uitvoerder = NULL WHERE id = ?').run(stand, id);
+    assert.throws(() => taken.zet(id, naar, { nakijker: 'mimo', bewijs: 'ok' }), /uitvoerder/, naar);
+  }
+  // Herstellen na een herstart moet wel blijven werken.
+  db.prepare("UPDATE taken SET stand = 'bezig' WHERE id = ?").run(id);
+  assert.equal(taken.herstelNaStart().length, 1);
+});
+
+test('dezelfde naam met spaties of hoofdletters telt als dezelfde AI', () => {
+  for (const naam of ['mimo ', ' mimo', 'MiMo', 'mimo\u200b', 'ｍimo']) {
+    const { taken } = nieuw();
+    const { id } = taken.maak('werk');
+    taken.zet(id, 'bezig', { uitvoerder: 'mimo' });
+    assert.throws(() => taken.zet(id, 'nakijken', { nakijker: naam }), /uitvoerder/, naam);
+    taken.zet(id, 'nakijken', { uitvoerder: naam });
+    assert.equal(taken.haal(id)?.uitvoerder, 'mimo');
+    assert.throws(() => taken.zet(id, 'klaar', { nakijker: naam, bewijs: 'ok' }), /uitvoerder/, naam);
+    assert.equal(taken.zet(id, 'klaar', { nakijker: ' kilo ', bewijs: 'ok' }).nakijker, 'kilo');
+  }
+});
+
+test('een taak kan meteen op wacht-op-ja of bezig gemaakt worden', () => {
+  const { taken } = nieuw();
+  const wacht = taken.maak('werk', { stand: 'wacht-op-ja' });
+  assert.equal(taken.haal(wacht.id)?.stand, 'wacht-op-ja');
+  const bezig = taken.maak('werk', { stand: 'bezig', uitvoerder: 'mimo' });
+  assert.deepEqual(taken.haal(bezig.id), bezig);
+  assert.equal(bezig.pogingen, 1);
+});

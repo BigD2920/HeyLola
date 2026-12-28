@@ -29,47 +29,85 @@ export type JaOpties = {
 const VIJF_MINUTEN = 5 * 60_000;
 
 const NOOIT_REGELS = [
-  /wachtwoord|sleutel|token|geheim|credential|pincode/,
+  /wachtwoord|paswoord|password|passwd|passphrase|sleutel|token|geheim|credential|pincode/,
+  /(?<!\p{L})secrets?(?!\p{L})|api[\s_-]*key|private[\s_-]*key/u,
   /buiten\s+de\s+werkmap|buiten\s+werkmap|buiten-de-werkmap|outside.*workmap/,
   /beveiliging.*uit|uitzetten.*beveiliging|noodstop.*uitzetten|firewall.*uit/,
 ];
 
+// Betalen vraagt altijd een klik, nooit een stem. Liever een klik te veel dan een betaling te weinig herkend.
+const BETALEN = new RegExp([
+  'beta(a)?l', 'afreken', 'rekening', 'factu(u)?r', 'invoice', '\\bkoop', 'kopen', 'kocht', 'aankoop', 'bestel', 'abonnement',
+  'overschrijv', 'overgeschreven', 'overma(a)?k', 'overgemaakt', 'overboek', 'overgeboekt', '\\bstort', 'gestort',
+  'done(e)?r', 'donat', 'tikkie', 'incasso', '\\bgeld\\b',
+  '\\bpay', '\\bpaid\\b', '\\bbuy', 'purchase', 'checkout', 'transfer', '\\bspend',
+  '[€$£]', '(?<!\\p{L})(euros?|eur|usd|gbp|dollars?)(?!\\p{L})',
+].join('|'), 'u');
+
 const EERST_JA_REGELS = [
   /privé|persoonsgegevens|privacy|naar een andere ai|andere ai|externe ai/,
-  /betalen|betaling|afrekenen|rekening/,
-  /versturen|verzenden|mailen|bericht.*sturen|sturen naar/,
-  /wissen|verwijderen|verwijder|delete|opschonen/,
-  /publiceren|publish|online zetten/,
-  /mergen|merge|samenvoegen/,
-  /installeren|installatie|pakket toevoegen|npm install/,
+  BETALEN,
+  /verstu(u)?r|verze?nd|verzond|mail|stu(u)?r\b|sturen|\bpost(en)?\b/,
+  /\bwis(sen|t)?\b|gewist|verwijder|delete|opschonen|leegmaken/,
+  /public(e|a)|publish|online zet|deploy/,
+  /merg|samenvoeg/,
+  /install|pakket toevoegen/,
   /rechten|account|toegangsrecht|beheerder|permissions/,
+  /upload|vervang/,
+  // Opdrachten die iets kapot kunnen maken, of bestanden waar vaak sleutels in staan.
+  /\b(rm|del|erase|rmdir|rd|unlink|remove-item|mkfs|shutdown|reboot|taskkill|kill|sudo|chmod|chown|curl|wget|iex|invoke-\w+|powershell)\b/,
+  /\bformat\s+[a-z]:|\bdd\s+if=|\bdrop\s+(table|database)|\btruncate\b|\breg\s+(add|import)/,
+  /\bgit\s+(push|reset|clean|checkout|restore)\b|--force\b|--hard\b/,
+  /(^|[^\w])\.(env|ssh|npmrc|aws)\b|\bid_(rsa|ed25519)\b/,
 ];
 
-const VANZELF_REGELS = [
-  /lezen in de werkmap|werkmap lezen|bestand lezen|\blezen\b/,
-  /\bzoeken\b|\bzoek\b/,
-  /taak uitdelen|taak toewijzen|uitdelen aan|gratis ai/,
-  /eigen branch|branch aanmaken|branch maken|nieuwe branch/,
-  /\btests?\b|\btesten\b/,
-  /pr openen|pull request openen/,
+// Alleen een soort die hier letterlijk in staat gaat vanzelf. Een woord dat er ergens in voorkomt is niet genoeg.
+const VANZELF_SOORTEN = new Set([
+  'lezen', 'bestand lezen', 'lezen in de werkmap', 'werkmap lezen',
+  'zoeken', 'zoeken in de werkmap',
+  'taak uitdelen', 'taak toewijzen',
+  'eigen branch', 'branch aanmaken', 'branch maken', 'nieuwe branch',
+  'test', 'tests', 'testen', 'tests draaien',
+  'pr openen', 'pull request openen',
+]);
+
+// Deze module kent de werkmap niet. Alles wat erbuiten kán liggen, vraagt dus een ja.
+const BUITEN_WERKMAP = [
+  /(^|[^\p{L}\p{N}])[a-z]:/u, // C:\map, C:map
+  /(^|[^\p{L}\p{N}._-])[\\/~]/u, // /etc, \\server, ~/map, file:///map
+  /(^|[^\p{L}\p{N}_.])\.\.([\\/]|[^\p{L}\p{N}_.]|$)/u, // ../map, map/..
+  /%\w+%|\$\w|\$\{|%2e|%2f|%5c/, // %USERPROFILE%, $HOME en verstopte puntjes of streepjes
 ];
+
+// In een testopdracht kan zo een tweede opdracht meeliften.
+const EXTRA_OPDRACHT = /[;|&<>`\r\n]|\$\(/;
+
+function gewoon(tekst: string): string {
+  return tekst.normalize('NFKC').replace(/\p{Cf}/gu, '').toLowerCase();
+}
 
 function tekstVan(actie: Actie): string {
-  return [actie.soort, actie.omschrijving, actie.inhoud, actie.doel ?? '']
-    .join(' ')
-    .toLowerCase();
+  return gewoon([actie.soort, actie.omschrijving, actie.inhoud, actie.doel ?? ''].join(' '));
 }
 
 function isBetalen(actie: Actie): boolean {
-  return /betal|afrekenen/.test(tekstVan(actie));
+  return BETALEN.test(tekstVan(actie));
+}
+
+function magVanzelf(actie: Actie): boolean {
+  const soort = gewoon(actie.soort).replace(/[\s_-]+/g, ' ').trim();
+  if (!VANZELF_SOORTEN.has(soort)) return false;
+  const velden = [actie.omschrijving, actie.inhoud, actie.doel ?? ''].map(gewoon);
+  if (velden.some((v) => BUITEN_WERKMAP.some((r) => r.test(v)))) return false;
+  return !(soort.startsWith('test') && EXTRA_OPDRACHT.test(velden[1]));
 }
 
 export function mag(actie: Actie): Beslissing {
   const tekst = tekstVan(actie);
   if (NOOIT_REGELS.some((r) => r.test(tekst))) return 'nooit';
   if (EERST_JA_REGELS.some((r) => r.test(tekst))) return 'eerst-ja';
-  if (VANZELF_REGELS.some((r) => r.test(tekst))) return 'vanzelf';
-  return 'eerst-ja';
+  // Alleen de soort kan iets vrijgeven. Vrije tekst (van een webpagina of een AI) kan enkel strenger maken.
+  return magVanzelf(actie) ? 'vanzelf' : 'eerst-ja';
 }
 
 function tijdMs(nu: Tijd): number | null {
