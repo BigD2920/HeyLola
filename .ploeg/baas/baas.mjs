@@ -139,7 +139,7 @@ async function controleer(map, taak) {
   for (const f of bestanden) {
     if (!existsSync(`${map}\\${f}`)) { fout.push(`${f} is verwijderd, zet het terug`); continue; }
     const t = readFileSync(`${map}\\${f}`, "utf8");
-    if (PRIVE.test(t) || /ghp_|github_pat_|BEGIN [A-Z ]*PRIVATE KEY/i.test(t)) fout.push(`${f}: bevat een naam, werkgever, adres of sleutel. Haal dat weg.`);
+    if (PRIVE.test(t) || /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-[A-Za-z0-9_-]{32}|AIza[A-Za-z0-9_-]{35}|BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+\/=]{40}/.test(t)) fout.push(`${f}: bevat een naam, werkgever, adres of sleutel. Haal dat weg.`);
     if (/assert(\.ok)?\(\s*true\s*[,)]|\b(test|it|describe)\.(skip|only|todo)\b|skip:\s*true|@ts-nocheck|eslint-disable/.test(t)) fout.push(`${f}: bevat een test die niets bewijst, een overgeslagen test of een uitgezette controle.`);
   }
   if (taak.test && !bestanden.some((f) => /^tests\/.*\.test\.ts$/.test(f))) fout.push("Er is geen nieuwe of gewijzigde test in tests/.");
