@@ -212,3 +212,18 @@ test('een oude database verliest de verzonnen cijfers, maar niet je gesprekken',
   assert.ok(messages.some((m: any) => m.content === 'mijn vraag'));
   assert.ok(fs.readdirSync(first.dataDir).some((f) => f.startsWith('lola-voor-opschoning-')));
 });
+
+test('automatisch opstarten zet op Windows één bestand klaar en haalt het weer weg', async () => {
+  const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-appdata-'));
+  const lola = await startLola({ APPDATA: appData });
+  const { status, data } = await lola.post('/api/autostart', { enabled: true });
+  if (process.platform !== 'win32') {
+    assert.equal(status, 400);
+    return;
+  }
+  const file = path.join(appData, 'Microsoft/Windows/Start Menu/Programs/Startup/hey-lola.cmd');
+  assert.equal(data.autostart.enabled, true);
+  assert.match(fs.readFileSync(file, 'utf8'), /start-lola\.cmd/);
+  await lola.post('/api/autostart', { enabled: false });
+  assert.ok(!fs.existsSync(file));
+});

@@ -60,6 +60,8 @@ interface SettingsViewProps {
   onRunCitrepRound: () => Promise<void>;
   runningCitrepRound: boolean;
   citrepError: string | null;
+  autostart: { supported: boolean; enabled: boolean };
+  onToggleAutostart: (enabled: boolean) => Promise<void>;
   memories: MemoryItem[];
   onAddMemory: (category: string, content: string) => Promise<void>;
   onDeleteMemory: (id: number) => Promise<void>;
@@ -96,6 +98,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRunCitrepRound,
   runningCitrepRound,
   citrepError,
+  autostart,
+  onToggleAutostart,
   memories,
   onAddMemory,
   onDeleteMemory,
@@ -365,15 +369,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <label className="flex items-center justify-between gap-4 text-sm cursor-pointer pt-2 border-t" style={{ borderColor: 'var(--lola-border)' }}>
                 <div>
-                  <div>Waakwoord "Hey Lola" (nog niet gebouwd)</div>
+                  <div>Waakwoord "Hey Lola"</div>
                   <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-                    Gebruik voorlopig de microfoonknop of de spatiebalk.
+                    Luistert zolang dit tabblad open is. Je microfoon staat dan open en de browser kan het geluid naar zijn eigen spraakdienst sturen.
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={false}
-                disabled
+                  checked={settings.wakeWordEnabled}
+                  onChange={(e) => onUpdateSettings({ wakeWordEnabled: e.target.checked })}
                   className="w-4 h-4 accent-[var(--lola-accent)]"
                 />
               </label>
@@ -844,15 +848,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <label className="flex items-center justify-between gap-4 text-sm cursor-pointer">
               <div>
-                <div>Automatisch opstarten (nog niet gebouwd)</div>
+                <div>Automatisch opstarten met Windows</div>
                 <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-                  Start Hey Lola voorlopig zelf met npm start.
+                  {autostart.supported
+                    ? 'Lola start mee op als jij je aanmeldt.'
+                    : 'Dit werkt alleen op Windows.'}
                 </div>
               </div>
               <input
                 type="checkbox"
-                checked={false}
-                disabled
+                checked={autostart.enabled}
+                disabled={!autostart.supported}
+                onChange={(e) => onToggleAutostart(e.target.checked)}
                 className="w-4 h-4 accent-[var(--lola-accent)]"
               />
             </label>

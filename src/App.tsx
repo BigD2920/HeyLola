@@ -32,6 +32,7 @@ import type {
   TaskRecord,
   WorkflowStep,
 } from './types';
+import { matchWake } from './wakeWord';
 import { applyThemeToDocument } from './themes/themes';
 import { KeeshondMascot, VoiceWaveBars, getMascotLabel } from './components/KeeshondMascot';
 import { NoodstopScreen } from './components/NoodstopScreen';
@@ -71,7 +72,6 @@ const DEFAULT_LOCAL_SETTINGS: LolaSettings = {
   wakeWordEnabled: false,
   ttsEnabled: true,
   citrepBackground: false,
-  autostart: false,
   language: 'nl-BE',
   activeProject: 'Persoonlijk',
   projects: ['Persoonlijk', 'Sollicitaties', 'Huis & Admin'],
@@ -101,6 +101,8 @@ export default function App() {
   const [providers, setProviders] = useState<ProviderUsage[]>([]);
   const [citrep, setCitrep] = useState<CitrepResponse | null>(null);
   const [runningCitrepRound, setRunningCitrepRound] = useState(false);
+  const [aiConfigured, setAiConfigured] = useState(true);
+  const [autostart, setAutostart] = useState({ supported: false, enabled: false });
   const [citrepError, setCitrepError] = useState<string | null>(null);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
@@ -145,6 +147,8 @@ export default function App() {
         setKillSwitch(Boolean(st.killSwitch));
         if (st.settings) setSettings(st.settings);
         if (st.managers) setManagers(st.managers);
+        setAiConfigured(Boolean(st.aiConfigured));
+        if (st.autostart) setAutostart(st.autostart);
         const sid = sessionIdOverride || st.activeSessionId;
         if (sid) {
           setActiveSessionId(sid);
@@ -430,6 +434,65 @@ export default function App() {
     setSelectedStep(null);
   }, [stopListening, stopSpeaking]);
 
+  // ── Waakwoord "Hey Lola": luistert alleen als de schakelaar aan staat en Lola zelf stil is ──
+  const wakeActive =
+    settings.wakeWordEnabled && !killSwitch && !isListening && !isSending && !isSpeaking;
+  const wakeHandlerRef = useRef<(rest: string) => void>(() => {});
+  wakeHandlerRef.current = (rest) => (rest ? sendMessage(rest) : startListening());
+
+  useEffect(() => {
+    if (!wakeActive) return;
+    const w = window as unknown as Record<string, (new () => SpeechRecognitionInstance) | undefined>;
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceNotice('Het waakwoord werkt niet in deze browser. Gebruik Chrome of Edge.');
+      return;
+    }
+
+    let stopped = false;
+    let heard: { rest: string } | null = null;
+    let timer = 0;
+    const rec = new SpeechRec();
+    rec.lang = settings.language || 'nl-BE';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (event) => {
+      if (heard) return;
+      heard = matchWake(event.results[event.results.length - 1][0].transcript);
+      if (heard) rec.stop();
+    };
+    rec.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
+        stopped = true;
+        setVoiceNotice('Het waakwoord kan de microfoon niet gebruiken. Geef toestemming in je browser.');
+      }
+    };
+    // De browser stopt zelf na een tijdje stilte: dan gewoon opnieuw beginnen.
+    rec.onend = () => {
+      if (stopped) return;
+      if (heard) {
+        stopped = true;
+        wakeHandlerRef.current(heard.rest);
+        return;
+      }
+      timer = window.setTimeout(begin, 400);
+    };
+    const begin = () => {
+      try {
+        rec.start();
+      } catch {
+        timer = window.setTimeout(begin, 1000);
+      }
+    };
+    begin();
+
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      rec.stop();
+    };
+  }, [wakeActive, settings.language]);
+
   // ── Keyboard Shortcuts: Esc=stop, Ctrl+K=sessions, Ctrl+,=settings, Space=talk ──
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -602,6 +665,15 @@ export default function App() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Toevoegen mislukt.');
     setProviders(data.providers || []);
+  };
+
+  const handleToggleAutostart = async (enabled: boolean) => {
+    const res = await fetch('/api/autostart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    if (res.ok) setAutostart((await res.json()).autostart);
   };
 
   const handleRunCitrepRound = async () => {
@@ -1009,6 +1081,22 @@ export default function App() {
                 ))}
 
                 {/* Clean 1-sentence Error Card with Retry */}
+                {!aiConfigured && (
+                  <div
+                    className="rounded-2xl p-4 border text-sm space-y-2"
+                    style={{ backgroundColor: 'var(--lola-surface)', borderColor: '#F97316' }}
+                  >
+                    <p className="font-semibold">Nog één stap: koppel een gratis AI</p>
+                    <p style={{ color: 'var(--lola-text-muted)' }}>
+                      Maak een gratis sleutel bij{' '}
+                      <a className="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>,{' '}
+                      <a className="underline" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Groq</a> of{' '}
+                      <a className="underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter</a>.
+                      Plak ze in het bestand .env in de map van Hey Lola en start opnieuw. Met twee verschillende werkt ook het scorebord.
+                    </p>
+                  </div>
+                )}
+
                 {chatError && (
                   <div
                     role="alert"
@@ -1166,6 +1254,8 @@ export default function App() {
               onRunCitrepRound={handleRunCitrepRound}
               runningCitrepRound={runningCitrepRound}
               citrepError={citrepError}
+              autostart={autostart}
+              onToggleAutostart={handleToggleAutostart}
               memories={memories}
               onAddMemory={handleAddMemory}
               onDeleteMemory={handleDeleteMemory}
