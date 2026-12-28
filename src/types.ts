@@ -1,0 +1,203 @@
+export type MascotState =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'waiting'
+  | 'sleeping'
+  | 'noodstop';
+
+export type StepStatus = 'waiting' | 'busy' | 'done' | 'approval' | 'error';
+
+export type RouteType = 'simple' | 'denktank' | 'big_work';
+
+export interface WorkflowStep {
+  id: string;
+  column: 'Jij' | 'Router' | 'Management' | 'Werkers' | 'Controle' | 'Antwoord';
+  label: string;
+  who: string;
+  status: StepStatus;
+  durationMs: number;
+  tokens: number;
+  inputSummary: string;
+  outputSummary: string;
+  toolName?: string;
+  approvalId?: number;
+  errorMsg?: string;
+  timestamp: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  session_id: string;
+  role: 'user' | 'assistant' | 'error';
+  content: string;
+  short_content: string;
+  route_type: RouteType | null;
+  source_model: string | null;
+  tokens_in: number;
+  tokens_out: number;
+  latency_ms: number;
+  thumb: number; // 0 = none, 1 = up, -1 = down
+  approval_id?: number | null;
+  created_at: string;
+}
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  project: string;
+  message_count: number;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface TaskRecord {
+  id: number;
+  session_id: string;
+  title: string;
+  route_type: RouteType;
+  status: StepStatus;
+  steps: WorkflowStep[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderUsage {
+  id: number;
+  provider: string;
+  model: string;
+  family: string;
+  alias: string;
+  env_key: string;
+  enabled: number;
+  requests_today: number;
+  tokens_today: number;
+  daily_limit: number;
+  status: string;
+  cooldown_until: string | null;
+  updated_at: string;
+}
+
+export interface ManagerSeatStatus {
+  seat: 1 | 2;
+  role: string;
+  primaryName: string;
+  activeName: string;
+  isInvaller: boolean;
+  invallerReason?: string;
+  callsToday: number;
+  dailyLimit: number;
+  cooldownUntil: string | null;
+  status: 'actief' | 'invaller' | 'cooldown';
+}
+
+export interface ApprovalRecord {
+  id: number;
+  task_id: number | null;
+  title: string;
+  description: string;
+  tool_name: string;
+  payload_json: string;
+  status: 'pending' | 'approved' | 'rejected';
+  decided_at: string | null;
+  created_at: string;
+}
+
+export interface MemoryItem {
+  id: number;
+  category: string;
+  content: string;
+  source: string;
+  created_at: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  action: string;
+  actor: string;
+  outcome: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface CitrepExample {
+  score: number;
+  taskType: string;
+  excerpt: string;
+  reason: string;
+  judgeModel: string;
+  weight: number;
+  createdAt: string;
+}
+
+export interface CitrepCandidate {
+  model: string;
+  provider: string;
+  family: string;
+  totalScore: number | null; // null => "N/B" (< 5 judgements)
+  judgementCount: number;
+  status: 'beschikbaar' | 'cooldown' | 'invaller' | 'uit';
+  trend7d: number[];
+  trend30d: number[];
+  byTaskType: Record<string, number | null>;
+  avgLatencyMs: number;
+  failureRatePct: number;
+  juryAvg: number | null;
+  factsScore: number | null;
+  thumbsScore: number | null;
+  strongAnswers: CitrepExample[];
+  weakAnswers: CitrepExample[];
+}
+
+export interface JuryEvaluator {
+  judgeModel: string;
+  judgeFamily: string;
+  judgements: number;
+  averageScore: number;
+  spread: number;
+  calibrationScore: number;
+  weight: number;
+  warnings: string[];
+}
+
+export interface SitrepEntry {
+  id: string;
+  date: string;
+  summary: string;
+  highlights: string[];
+}
+
+export interface CitrepResponse {
+  candidates: CitrepCandidate[];
+  juryControl: JuryEvaluator[];
+  weights: { jury: number; facts: number; thumbs: number };
+  backgroundEnabled: boolean;
+  lastRoundAt: string | null;
+  sitrep: SitrepEntry[];
+}
+
+export interface LolaSettings {
+  theme: string;
+  reducedMotion: boolean;
+  showMascot: boolean;
+  voiceSpeed: number;
+  pauseMs: number;
+  wakeWordEnabled: boolean;
+  ttsEnabled: boolean;
+  citrepBackground: boolean;
+  autostart: boolean;
+  language: string;
+  activeProject: string;
+  projects: string[];
+  skills: Array<{ id: string; name: string; description: string; enabled: boolean }>;
+}
+
+export interface StatusResponse {
+  killSwitch: boolean;
+  geminiConfigured: boolean;
+  settings: LolaSettings;
+  managers: ManagerSeatStatus[];
+  pendingApprovalsCount: number;
+  activeSessionId: string;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Hey Lola",
+  "description": "Persoonlijke spraakwerkplek met slimme router, denktank, manager-stoelen, Citrep-scorebord en veilige goedkeuringen.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
