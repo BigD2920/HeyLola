@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,9 +59,34 @@ function leesPids(log: string): number[] {
     .filter((n) => Number.isFinite(n) && n > 0);
 }
 
-function controleerPidsDood(log: string) {
-  for (const pid of leesPids(log)) assert.equal(leeft(pid), false, `proces ${pid} leeft nog`);
+// Windows geeft een procesnummer meteen weer uit. Leeft er iets met dit nummer, kijk dan of het echt een programma van deze test is.
+function isVanDezeTest(pid: number): boolean {
+  if (process.platform !== 'win32') return true;
+  const opdracht = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`],
+    { encoding: 'utf8', windowsHide: true, timeout: 30_000 },
+  );
+  return opdracht.includes('nep-programma.mjs') || opdracht.includes('setInterval');
 }
+
+function controleerPidsDood(log: string) {
+  for (const pid of leesPids(log)) assert.equal(leeft(pid) && isVanDezeTest(pid), false, `proces ${pid} leeft nog`);
+}
+
+test('de controle op achterblijvers herkent een programma dat echt nog leeft', async () => {
+  const log = path.join(maakHulpMap(), 'levend.log');
+  const kind = spawn(process.execPath, [NEP, 'hangt', log], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  kind.stdin.end();
+  try {
+    await wachtTotPidsGeschreven(log);
+    for (const pid of leesPids(log)) assert.equal(leeft(pid) && isVanDezeTest(pid), true);
+    assert.throws(() => controleerPidsDood(log), /leeft nog/);
+  } finally {
+    for (const pid of leesPids(log)) { try { process.kill(pid); } catch { /* al weg */ } }
+  }
+  await wachtTotPidsDood(log);
+});
 
 async function wachtTotPidsGeschreven(log: string, aantal = 2) {
   const eind = Date.now() + 10_000;
