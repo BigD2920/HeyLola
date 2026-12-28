@@ -1,9 +1,10 @@
 // Bewaker: draait elke 5 minuten via Windows Taakplanner ("Hey Lola bewaker"). Herstart de ploegbaas als die gecrasht of vastgelopen is.
 // Stoppen: maak een bestand baas.stop in deze map, of zet de taak uit in Taakplanner.
-import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 const hier = import.meta.dirname, log = (s) => appendFileSync(`${hier}\\bewaker.log`, `${new Date().toISOString()} ${s}\n`);
 const ps = (c) => (spawnSync("powershell.exe", ["-NoProfile", "-Command", c], { encoding: "utf8", windowsHide: true, timeout: 60_000 }).stdout ?? "").trim();
+const los = (c) => spawnSync("powershell.exe", ["-NoProfile", "-Command", c], { windowsHide: true, stdio: "ignore", timeout: 30_000 }); // zonder leiding, anders wacht de bewaker op de baas
 const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const accu = ps("$b=Get-CimInstance Win32_Battery | select -First 1; if($b){\"$($b.EstimatedChargeRemaining) $($b.BatteryStatus)\"}").split(" ").map(Number);
 if (accu.length === 2) writeFileSync(`${hier}\\accu.json`, JSON.stringify({ pct: accu[0], laadt: accu[1] !== 1, tijd: Date.now() }));
@@ -20,5 +21,5 @@ for (const p of pids) spawnSync("taskkill", ["/PID", p, "/T", "/F"], { windowsHi
 // alleen de losse helpers van de vorige baas, herkenbaar aan hun vaste opdracht
 for (const p of ps("Get-CimInstance Win32_Process | ? {$_.Name -in 'kilo.exe','opencode.exe' -and $_.CommandLine -match 'Lees .ploeg/opdracht.md en voer het helemaal uit'} | % ProcessId").split(/\s+/).filter(Boolean)) spawnSync("taskkill", ["/PID", p, "/T", "/F"], { windowsHide: true });
 writeFileSync(`${hier}\\bewaker.json`, JSON.stringify({ keren: [...vorige, Date.now()] }));
-spawn(process.execPath, ["baas.mjs"], { cwd: hier, detached: true, windowsHide: true, stdio: ["ignore", "ignore", openSync(`${hier}\\baas.err`, "a")] }).unref();
-if (!ps("Get-CimInstance Win32_Process -Filter \"name='powershell.exe'\" | ? {$_.CommandLine -match 'File .*wakker.ps1'} | % ProcessId")) spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${hier}\\..\\wakker.ps1`], { detached: true, windowsHide: true, stdio: "ignore" }).unref();
+los(`Start-Process node -ArgumentList 'baas.mjs' -WorkingDirectory '${hier}' -WindowStyle Hidden -RedirectStandardError '${hier}\\baas.err'`); // verborgen console, zodat de hulpjes geen vensters openen
+if (!ps("Get-CimInstance Win32_Process -Filter \"name='powershell.exe'\" | ? {$_.CommandLine -match 'File .*wakker.ps1'} | % ProcessId")) los(`Start-Process powershell -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${hier}\\..\\wakker.ps1' -WindowStyle Hidden`);

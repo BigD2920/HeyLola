@@ -155,5 +155,142 @@
       "^server\\.ts$"
     ],
     "test": true
+  },
+  "x-1-programma": {
+    "naam": "Foutenjacht Stap 1: AI-programma starten",
+    "titel": "test: foutenjacht op 1-programma",
+    "na": [
+      "1-programma"
+    ],
+    "mag": [
+      "^tests/extra-1-programma\\.test\\.ts$",
+      "^server/programma\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-4-toestemming": {
+    "naam": "Foutenjacht Stap 4: toestemming",
+    "titel": "test: foutenjacht op 4-toestemming",
+    "na": [
+      "4-toestemming"
+    ],
+    "mag": [
+      "^tests/extra-4-toestemming\\.test\\.ts$",
+      "^server/toestemming\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-5a-taken": {
+    "naam": "Foutenjacht Stap 5a: takenlijst",
+    "titel": "test: foutenjacht op 5a-taken",
+    "na": [
+      "5a-taken"
+    ],
+    "mag": [
+      "^tests/extra-5a-taken\\.test\\.ts$",
+      "^server/taken\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-6a-stemmen": {
+    "naam": "Foutenjacht Stap 6a: Nederlandse stemmen",
+    "titel": "test: foutenjacht op 6a-stemmen",
+    "na": [
+      "6a-stemmen"
+    ],
+    "mag": [
+      "^tests/extra-6a-stemmen\\.test\\.ts$",
+      "^src/stemmen\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-8a-rondes": {
+    "naam": "Foutenjacht Stap 8a: wanneer een ronde mag",
+    "titel": "test: foutenjacht op 8a-rondes",
+    "na": [
+      "8a-rondes"
+    ],
+    "mag": [
+      "^tests/extra-8a-rondes\\.test\\.ts$",
+      "^server/rondes\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-6b-praten": {
+    "naam": "Foutenjacht Stap 6b: stemmen kiezen en onderbreken",
+    "titel": "test: foutenjacht op 6b-praten",
+    "na": [
+      "6b-praten"
+    ],
+    "mag": [
+      "^tests/extra-6b-praten\\.test\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-2-claude": {
+    "naam": "Foutenjacht Stap 2: Claude op stoel 1",
+    "titel": "test: foutenjacht op 2-claude",
+    "na": [
+      "2-claude"
+    ],
+    "mag": [
+      "^tests/extra-2-claude\\.test\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-8b-rondes": {
+    "naam": "Foutenjacht Stap 8b: rondes laten lopen",
+    "titel": "test: foutenjacht op 8b-rondes",
+    "na": [
+      "8b-rondes"
+    ],
+    "mag": [
+      "^tests/extra-8b-rondes\\.test\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-5b-uitdelen": {
+    "naam": "Foutenjacht Stap 5b: taken uitdelen",
+    "titel": "test: foutenjacht op 5b-uitdelen",
+    "na": [
+      "5b-uitdelen"
+    ],
+    "mag": [
+      "^tests/extra-5b-uitdelen\\.test\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-5c-koppelen": {
+    "naam": "Foutenjacht Stap 5c: alles aan Lola koppelen",
+    "titel": "test: foutenjacht op 5c-koppelen",
+    "na": [
+      "5c-koppelen"
+    ],
+    "mag": [
+      "^tests/extra-5c-koppelen\\.test\\.ts$"
+    ],
+    "test": true,
+    "extra": true
+  },
+  "x-7-meekijken": {
+    "naam": "Foutenjacht Stap 7: meekijken",
+    "titel": "test: foutenjacht op 7-meekijken",
+    "na": [
+      "7-meekijken"
+    ],
+    "mag": [
+      "^tests/extra-7-meekijken\\.test\\.ts$"
+    ],
+    "test": true,
+    "extra": true
   }
 }

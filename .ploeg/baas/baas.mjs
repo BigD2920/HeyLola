@@ -1,13 +1,14 @@
 // Ploegbaas voor Hey Lola: deelt taken uit in Orchestrator, controleert zelf, laat een andere AI-familie nakijken,
 // voegt goed werk samen in ploeg/samen en pusht. Mergen naar main doet hij nooit. Stand: staat.json, verslag: verslag.md
+import { freemem } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 const hier = import.meta.dirname, repo = `${hier}\\repo`;
 const ao = `${process.env.LOCALAPPDATA}\\Programs\\agent-orchestrator\\resources\\daemon\\ao.exe`;
 const wortel = `${hier}\\werk`;
-const TEGELIJK = 6, RONDES = 2, KANSEN = 12;
+const TEGELIJK = 8, RONDES = 2, KANSEN = 12;
 const vast = [
   { id: "kilo-auto", agent: "kilocode", model: "kilo/kilo-auto/free", familie: "kilo-auto" },
   { id: "big-pickle", agent: "opencode", model: "opencode/big-pickle", familie: "pickle" },
@@ -30,17 +31,17 @@ const bewaar = () => {
 };
 const log = (s) => appendFileSync(`${hier}\\baas.log`, `${new Date().toISOString()} ${s}\n`);
 const slaap = (ms) => new Promise((r) => setTimeout(r, ms));
-const git = (map, ...a) => spawnSync("git", ["-C", map, ...a], { encoding: "utf8" });
+const git = (map, ...a) => spawnSync("git", ["-C", map, ...a], { encoding: "utf8", windowsHide: true });
 const draai = (cmd, args, o = {}) => new Promise((klaar) => {
   const k = spawn(cmd, args, { windowsHide: true, ...o }); let uit = "";
   k.stdout.on("data", (d) => (uit += d)); k.stderr.on("data", (d) => (uit += d));
-  const t = o.max ? setTimeout(() => spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"]), o.max) : null;
+  const t = o.max ? setTimeout(() => spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"], { windowsHide: true }), o.max) : null;
   k.on("error", (e) => klaar({ code: 1, uit: String(e) })); k.on("close", (code) => { clearTimeout(t); klaar({ code, uit }); });
 });
 const npm = (map, ...a) => draai("cmd.exe", ["/d", "/s", "/c", "npm.cmd", ...a], { cwd: map, max: 300_000, env: { ...process.env, GEMINI_API_KEY: "", GROQ_API_KEY: "", OPENROUTER_API_KEY: "" } });
 
 function koppel(map) { // zelfde node_modules voor iedereen, zonder kopie
-  if (!existsSync(`${map}\\node_modules`)) spawnSync("cmd.exe", ["/c", "mklink", "/J", `${map}\\node_modules`, `${repo}\\node_modules`]);
+  if (!existsSync(`${map}\\node_modules`)) spawnSync("cmd.exe", ["/c", "mklink", "/J", `${map}\\node_modules`, `${repo}\\node_modules`], { windowsHide: true });
   const uit = `${repo}\\.git\\info\\exclude`;
   if (!readFileSync(uit, "utf8").includes(".ploeg/opdracht.md")) appendFileSync(uit, "\n.ploeg/klaar.md\n.ploeg/skill.md\n.ploeg/opdracht.md\n.ploeg/oordeel.md\nnode_modules\n");
 }
@@ -62,7 +63,7 @@ function laat(id, tekst, minuten = 50) {
     k.stdout.on("data", lees); k.stderr.on("data", lees);
     const kijk = setInterval(() => {
       if (s.lid.agent === "opencode" && ocLimiet(begin)) reden = "gratis limiet op"; else if (Date.now() - laatst > stil) reden = "stond te lang stil"; else if (Date.now() - begin > minuten * 60_000) reden = "duurde te lang";
-      if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"]); }
+      if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"], { windowsHide: true }); }
     }, 15_000);
     k.on("error", (e) => { clearInterval(kijk); klaar({ code: 1, uit: String(e) }); });
     k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op") rust(s.lid, 20); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
@@ -83,15 +84,17 @@ const wacht = (id) => sessies.get(id).loop;
 const stuur = async (id, tekst) => { await sessies.get(id).loop; laat(id, tekst, 30); };
 async function sluit(id) {
   const { map, loop } = sessies.get(id); await loop;
-  spawnSync("cmd.exe", ["/d", "/c", "rmdir", `${map}\\node_modules`]); // alleen de koppeling weg, nooit de echte map
+  spawnSync("cmd.exe", ["/d", "/c", "rmdir", `${map}\\node_modules`], { windowsHide: true }); // alleen de koppeling weg, nooit de echte map
   if (existsSync(`${map}\\node_modules`)) return log(`${id}: koppeling blijft staan, map niet opgeruimd`);
   git(repo, "worktree", "remove", "--force", map);
 }
 
+const koppel0 = (map) => { if (existsSync(map)) koppel(map); };
+const laatst = (map) => Math.max(0, ...gewijzigd(map).map((f) => { try { return statSync(`${map}\\${f}`).mtimeMs; } catch { return 0; } }));
 async function buiten(taakId, naam) { // wacht tot de app zelf klaar.md schrijft; daarna gewone controle en nakijkbeurt
-  const id = `${taakId}-${naam}`, map = `${wortel}\\${id}`;
+  const half = staat.taken[taakId]?.hervat, id = half && existsSync(`${wortel}\\${half}`) ? half : `${taakId}-${naam}`, map = `${wortel}\\${id}`; koppel0(map); // half werk van een ander wordt voortgezet
   if (!existsSync(map)) { const w = git(repo, "worktree", "add", "-b", `ai/${naam}/${id}-${Date.now().toString(36).slice(-4)}`, map, "ploeg/samen"); if (w.status) return log(`${id}: ${w.stderr.slice(-200)}`); koppel(map); }
-  const t = (staat.taken[taakId] ??= { pogingen: 0 }); delete t.hervat; Object.assign(t, { stand: "wacht op start met de hand", wie: naam, sessie: id, fout: "" }); t.sinds ??= Date.now(); bewaar();
+  const t = (staat.taken[taakId] ??= { pogingen: 0 }); delete t.hervat; if (t.wie !== naam) delete t.sinds; Object.assign(t, { stand: "wacht op start met de hand", wie: naam, sessie: id, fout: "" }); t.sinds ??= Date.now(); bewaar();
   const mag = lees()[taakId].mag.map((m) => new RegExp(m)), tak = `ai/${naam}/${taakId}`; // een programma dat online werkt (Freebuff) levert via deze tak op GitHub
   for (let n = 0; ; n++) {
     if (existsSync(`${map}\\.ploeg\\klaar.md`)) break;
@@ -99,7 +102,7 @@ async function buiten(taakId, naam) { // wacht tot de app zelf klaar.md schrijft
       const f = git(repo, "diff", "--name-only", "--diff-filter=AM", `ploeg/samen...origin/${tak}`).stdout.split("\n").filter((x) => mag.some((m) => m.test(x)));
       if (f.length && git(map, "checkout", `origin/${tak}`, "--", ...f).status === 0) { git(map, "reset", "-q"); writeFileSync(`${map}\\.ploeg\\klaar.md`, `Opgehaald van ${tak}: ${f.join(", ")}\n`); log(`${taakId}: werk van ${naam} opgehaald van GitHub`); break; }
     }
-    if (Date.now() - t.sinds > 45 * 60_000 && !gewijzigd(map).length) { const e = js("extern.json", {}); delete e[taakId]; writeFileSync(`${hier}\\extern.json`, JSON.stringify(e)); log(`${taakId}: niets gekregen van ${naam} na 45 minuten, een andere AI neemt over`); }
+    if (Date.now() - Math.max(t.sinds, laatst(map)) > (gewijzigd(map).length ? 25 : 45) * 60_000) { const e = js("extern.json", {}); delete e[taakId]; writeFileSync(`${hier}\\extern.json`, JSON.stringify(e)); log(`${taakId}: ${naam} ligt stil, een andere AI neemt over`); }
     if (gewijzigd(map).length && t.stand !== "bezig") { t.stand = "bezig"; bewaar(); }
     if (js("extern.json", {})[taakId] !== naam) { t.stand = "klaargezet"; if (gewijzigd(map).length) t.hervat = id; return; }
     await slaap(20_000);
@@ -190,7 +193,7 @@ const omBeurt = (f) => (slot = slot.then(f, f));
 function maakKlaar() {
   git(repo, "fetch", "-q", "origin"); const m = git(repo, "merge", "--no-edit", "origin/main");
   if (m.status !== 0) { git(repo, "merge", "--abort"); return log("ploeg/klaar niet bijgewerkt: main botst"); }
-  const env = { ...process.env, GIT_INDEX_FILE: `${hier}\\klaar.index` }, g = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", env });
+  const env = { ...process.env, GIT_INDEX_FILE: `${hier}\\klaar.index` }, g = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", env, windowsHide: true });
   g("read-tree", "HEAD"); g("rm", "-r", "-q", "--cached", "--ignore-unmatch", ".ploeg", "kilo.json", "opencode.json"); const boom = g("write-tree").stdout.trim();
   const oud = git(repo, "rev-parse", "-q", "--verify", "origin/ploeg/klaar").stdout.trim(), af = Object.entries(staat.taken).filter(([, t]) => t.stand === "klaar").map(([id]) => id);
   const c = git(repo, "commit-tree", boom, "-p", "origin/main", ...(oud ? ["-p", oud] : []), "-m", `Hey Lola: ${af.join(", ") || "tussenstand"}`).stdout.trim();
@@ -268,20 +271,26 @@ async function doe(taakId, taak, lid) {
   finally { bezig.delete(lid.id); bewaar(); }
 }
 
-const lopend = new Set();
-const pak = (id, taak, lid) => { lopend.add(id); doe(id, taak, lid).finally(() => lopend.delete(id)); };
+const lopend = new Set(); let laatsteTakken;
+const bord = (id, aan) => git(repo, "push", "-q", "origin", aan ? `+ploeg/samen:refs/heads/ploeg/bezig/${id}` : `:refs/heads/ploeg/bezig/${id}`); // zo zien online programma's wat bezet is
+const pak = (id, taak, lid) => { lopend.add(id); bord(id, true); doe(id, taak, lid).finally(() => { lopend.delete(id); bord(id, false); }); };
 const lees = () => JSON.parse(readFileSync(`${hier}\\taken.json`, "utf8")); // mag tijdens het lopen aangevuld worden
 for (const [id, t] of Object.entries(staat.taken)) if (t.stand !== "klaar") { if (t.stand !== "klaargezet" && t.stand !== "VASTGELOPEN") { t.hervat = t.sessie; t.pogingen = Math.max(0, t.pogingen - 1); } if (t.stand === "VASTGELOPEN") t.pogingen = 0; t.stand = "klaargezet"; }
 for (const arg of process.argv.slice(2)) { const [id, lid, s] = arg.split("="); void s; pak(id, lees()[id], vast.find((l) => l.id === lid)); }
 const eind = Date.now() + 6 * 24 * 3600_000;
 while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   const taken = lees();
-  if ((staat.deelname !== vandaag() || Date.now() - (staat.deelnameTijd ?? 0) > 3 * 3600_000) && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore", detached: true }).unref(); }
+  if ((staat.deelname !== vandaag() || Date.now() - (staat.deelnameTijd ?? 0) > 3 * 3600_000) && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore" }).unref(); }
   const open = Object.entries(taken).filter(([id, t]) => !lopend.has(id) && !["klaar", "VASTGELOPEN"].includes(staat.taken[id]?.stand) && t.na.every((n) => staat.taken[n]?.stand === "klaar"));
+  if (Date.now() - (laatsteTakken ?? 0) > 120_000) { // programma's die online werken, claimen een taak met een tak ai/<naam>/<taak> op GitHub
+    laatsteTakken = Date.now(); const e = js("extern.json", {}); let nieuw = false;
+    for (const r of git(repo, "ls-remote", "origin", "refs/heads/ai/*").stdout.split("\n")) { const [, wie, id] = /refs\/heads\/ai\/([a-z0-9-]{2,20})\/([a-z0-9-]+)$/.exec(r) ?? []; if (id && !e[id] && open.some(([o]) => o === id) && !(staat.taken[id]?.gehad ?? []).includes(wie)) { e[id] = wie; (staat.taken[id] ??= { stand: "klaargezet", pogingen: 0 }).gehad = [...(staat.taken[id]?.gehad ?? []), wie]; nieuw = true; } }
+    if (nieuw) writeFileSync(`${hier}\\extern.json`, JSON.stringify(e));
+  }
   const ext = js("extern.json", {});
   for (const [id, taak] of open) {
     if (ext[id]) { pak(id, taak, { id: ext[id], agent: "extern", model: ext[id], familie: ext[id] }); continue; }
-    if (bezig.size >= TEGELIJK) continue;
+    if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
     const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
     const lid = zelf || vrij(); if (!lid) continue;
     if (!existsSync(`${repo}\\.ploeg\\taken\\${id}.md`)) { log(`geen opdracht voor ${id}`); continue; }
