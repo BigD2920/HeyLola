@@ -113,13 +113,20 @@ async function buiten(taakId, naam) { // wacht tot de app zelf klaar.md schrijft
   }
   sessies.set(id, { lid: { id: naam, agent: "extern", model: naam, familie: naam }, map, loop: Promise.resolve({ code: 0, uit: "" }) }); return id;
 }
+// Wie aan een taak meeschreef, mag ze nooit nakijken, ook niet nadat een ander het werk hervatte. De eerste bouwer staat in de sessienaam.
+function maker(taakId, naam) { const t = staat.taken[taakId]; if (t && naam && !(t.makers ??= []).includes(naam)) { t.makers.push(naam); bewaar(); } }
+function makers(taakId, sessie, bouwer) {
+  const eerste = js("ploeg.json", []).find((l) => sessie?.startsWith(`${taakId}-${l.id}-`)); if (eerste) maker(taakId, eerste.id);
+  const namen = staat.taken[taakId]?.makers ?? [];
+  return [...new Set([bouwer.familie, ...namen.map((n) => js("ploeg.json", []).find((l) => l.id === n)?.familie ?? n)])];
+}
 function hervat(taakId, lid) {
   const t = staat.taken[taakId], id = t?.hervat, map = `${wortel}\\${id}`; if (!id) return; delete t.hervat;
   if (!existsSync(map)) return;
   let ses; if (t.wie === lid.id) try { ses = /"sessionID":"(ses_\w+)"/.exec(readFileSync(`${hier}\\logs\\${id}.log`, "utf8"))?.[1]; } catch { /* geen log */ }
   koppel(map); sessies.set(id, { lid, map, ses });
   if (existsSync(`${map}\\.ploeg\\klaar.md`)) { sessies.get(id).loop = Promise.resolve({ code: 0, uit: "" }); log(`${id}: was al gebouwd, gaat meteen naar de controle`); return id; }
-  log(`${id}: hervat door ${lid.id}`);
+  log(`${id}: hervat door ${lid.id}`); maker(taakId, lid.id);
   laat(id, `Dit werk werd onderbroken. Lees .ploeg/taken/${taakId}.md en kijk met git status en git diff wat er al is. Maak de taak helemaal af, begin niet opnieuw en stel geen vragen. Toegelaten opdrachten, een per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Schrijf .ploeg/klaar.md pas als alles groen is.${t.les ? ` Een eerdere poging werd hierom afgekeurd: ${t.les.slice(0, 3300)}` : ""}`);
   return id;
 }
@@ -180,7 +187,7 @@ async function kijkNa(taakId, taak, bouwer, map) {
   const keur = `${hier}\\oordelen\\manager-${taakId}.md`; // een manager (Claude, Antigravity) die zelf nakeek, legt hier zijn oordeel met de vingerafdruk van de code. Klopt die niet meer, dan telt het niet.
   const vanManager = () => { try { const o = readFileSync(keur, "utf8"), [, wie, v] = /^MANAGER (\S+) VINGER (\w+)/.exec(o) ?? []; if (v !== vinger(map)) return null; log(`${taakId}: oordeel van manager ${wie}`); const tekst = o.split("\n").slice(1).join("\n").trim(); return { lid: { id: wie, model: wie, familie: wie }, goed: /^\W*GOED/i.test(tekst), tekst }; } catch { return null; } };
   for (let k = 0; k < 12; k++) {
-    let lid; for (;;) { const m = vanManager(); if (m) return m; if ((lid = vrij([bouwer.familie]))) break; await slaap(15_000); }
+    let lid; for (;;) { const m = vanManager(); if (m) return m; if ((lid = vrij(makers(taakId, staat.taken[taakId]?.sessie, bouwer)))) break; await slaap(15_000); }
     bezig.set(lid.id, `nakijken ${taakId}`);
     try {
       const tak = `ploeg/nakijken-${taakId}-${Date.now().toString(36).slice(-4)}`; // momentopname: de nakijker werkt in een eigen kopie
@@ -238,7 +245,7 @@ function maakKlaar() {
 async function voegSamen(taakId, taak, map, bestanden, bouwer, na) {
   return omBeurt(async () => {
     git(map, "add", "--", ...bestanden);
-    const c = git(map, "commit", "-m", taak.titel, "-m", `Gebouwd door ${bouwer.model}, nagekeken door ${na.lid.model}. Lint, tests en build slaagden op Windows.`);
+    const c = git(map, "commit", "-m", taak.titel, "-m", `Gebouwd door ${(staat.taken[taakId]?.makers ?? [bouwer.id]).join(", ")}, nagekeken door ${na.lid.model}. Lint, tests en build slaagden op Windows.`);
     if (c.status !== 0) return `commit mislukt: ${c.stderr || c.stdout}`;
     const sha = git(map, "rev-parse", "HEAD").stdout.trim();
     const m = git(repo, "merge", "--no-ff", "-m", `samenvoegen: ${taakId}`, sha);
@@ -272,7 +279,7 @@ async function doe(taakId, taak, lid) {
   try {
     const s = bestaand ?? (await start(lid, taakId, taak.naam, vraag, "ploeg/samen"));
     if (!s) { staat.pauze[lid.id] = Date.now() + 45 * 60_000; t.pogingen--; t.stand = "klaargezet"; return; }
-    t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
+    if (!bestaand || lid.agent === "extern") maker(taakId, lid.id); t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
     let gelijk = "", nagekeken = 0;
     for (let ronde = 0; ; ronde++) {
       let w = await wacht(s);
@@ -297,7 +304,7 @@ async function doe(taakId, taak, lid) {
       }
       t.fout = fout.join("\n"); t.stand = `terug, ronde ${ronde + 1}`; bewaar();
       if (lid.agent === "extern") { t.les = t.fout; t.hervat = s; t.stand = "klaargezet"; const e = js("extern.json", {}); delete e[taakId]; writeFileSync(`${hier}\\extern.json`, JSON.stringify(e)); return; } // een gewone AI werkt de punten af
-      const nu = vinger(map);
+      maker(taakId, lid.id); const nu = vinger(map); // hij werkt de punten af, dus hij schrijft mee
       if (ronde >= RONDES || (ronde && nu === gelijk)) { punt(lid.id, -2); t.les = t.fout; t.stand = "klaargezet"; if (t.pogingen >= KANSEN) { t.pogingen = 4; t.raad = 0; log(`${taakId}: al ${KANSEN} pogingen, de invaller-manager herziet de aanpak`); } await sluit(s); return; }
       gelijk = nu; rmSync(`${map}\\.ploeg\\klaar.md`, { force: true });
       await stuur(s, `De ploegbaas keurde je werk nog niet goed. Los dit echt op, zonder tests af te zwakken, en schrijf daarna opnieuw .ploeg/klaar.md:\n${fout.map((x, i) => `${i + 1}. ${x}`).join("\n")}`);
