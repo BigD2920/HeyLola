@@ -37,7 +37,8 @@ function toon() {
   const f = Object.fromEntries(ids.map((id) => [id, fase(st.taken[id])])), klaar = ids.filter((id) => f[id][0] === 100).length;
   const pct = Math.round(ids.reduce((s, id) => s + f[id][0], 0) / Math.max(1, ids.length)), n = Math.max(40, Math.min(90, (process.stdout.columns || 100) - 14));
   let slaapt = true; try { slaapt = nu - statSync(`${hier}\\verslag.md`).mtimeMs > 150_000; } catch { /* nog geen verslag */ }
-  uit.push(c("1;33", "  HEY LOLA") + `   ${new Date().toLocaleTimeString("nl-BE")}   ${slaapt ? c("1;31", "STAAT STIL: dubbelklik op 'Hey Lola verder bouwen'") : c("1;32", "de AI's zijn aan het werk")}`, "");
+  uit.push(c("1;33", "  HEY LOLA") + `   ${new Date().toLocaleTimeString("nl-BE")}   ${slaapt ? c("1;31", "STAAT STIL: herstart vanzelf binnen 15 minuten, of dubbelklik op 'Hey Lola verder bouwen'") : c("1;32", "de AI's zijn aan het werk")}`, "");
+  const a = js("accu.json", null); if (a && !a.laadt && nu - a.tijd < 900_000) uit.push(c(a.pct < 40 ? "1;37;41" : "1;33", `  BATTERIJ ${a.pct}%, LAADT NIET. ${a.pct < 40 ? "Steek de lader in, anders stopt alles." : "Steek gerust de lader in."}  `), "");
   for (let i = 0; i < 3; i++) uit.push(`  ${c("1;32", balk(pct, n))}${i === 1 ? c("1;37", `  ${pct}%`) : ""}`);
   uit.push(`  ${c("1;37", `${klaar} van ${ids.length} stappen helemaal klaar en goedgekeurd.`)} Het percentage telt ook half werk mee.`, "");
   const logs = existsSync(`${hier}\\logs`) ? readdirSync(`${hier}\\logs`).map((x) => x.replace(/\.log$/, "")) : [], actief = new Set();

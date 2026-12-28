@@ -163,10 +163,12 @@ async function kijkNa(taakId, taak, bouwer, map) {
       const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : gezegd(r.uit);
       await sluit(s);
       if (/^\W*(GOED|AANPASSEN)/i.test(tekst)) {
+        let laag = false;
         try {
           const { sterkte, verbeterpunt, bewijs, ...scores } = JSON.parse(/SCORES\s*[:=]?\s*(\{[\s\S]*?\})/.exec(tekst)[1]);
+          laag = Number(scores["code-correctheid"]) < 85 || Number(scores["code-veiligheid"]) < 85;
           appendFileSync(`${hier}\\scores.jsonl`, JSON.stringify({ taak: taakId, nakijker: lid.id, bouwer: bouwer.id, scores, sterkte, verbeterpunt, bewijs: `${bewijs} (oordeel ${/^\W*GOED/i.test(tekst) ? "GOED" : "AANPASSEN"}, lint, tests en build automatisch gedraaid)` }) + "\n");
-        } catch { log(`geen scores van ${lid.id} over ${taakId}`); } punt(lid.id, 1); return { lid, goed: /^\W*GOED/i.test(tekst), tekst: tekst.slice(0, 4000) }; }
+        } catch { log(`geen scores van ${lid.id} over ${taakId}`); } punt(lid.id, 1); return { lid, goed: /^\W*GOED/i.test(tekst) && !laag, tekst: tekst.slice(0, 4000) }; }
       log(`geen oordeel van ${lid.id} over ${taakId}`); if (!VAST.test(r.uit.slice(-3000))) { punt(lid.id, -1); staat.pauze[lid.id] = Date.now() + 30 * 60_000; }
     } finally { bezig.delete(lid.id); bewaar(); }
   }
