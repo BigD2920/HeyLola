@@ -36,12 +36,12 @@ const NOOIT_REGELS = [
 
 const EERST_JA_REGELS = [
   /privé|persoonsgegevens|privacy|naar een andere ai|andere ai|externe ai/,
-  /betalen|betaling|afrekenen|rekening/,
-  /versturen|verzenden|mailen|bericht.*sturen|sturen naar/,
-  /wissen|verwijderen|verwijder|delete|opschonen/,
-  /publiceren|publish|online zetten/,
-  /mergen|merge|samenvoegen/,
-  /installeren|installatie|pakket toevoegen|npm install/,
+  /beta(a)?l|afreken|rekening|factuur|\bkoop|kopen|aankoop|bestel|abonnement|overschrijv|\bgeld\b|€|\beuro\b/,
+  /verstu(u)?r|verze?nd|verzond|mail|stu(u)?r\b|sturen|\bpost(en)?\b/,
+  /\bwis(sen|t)?\b|gewist|verwijder|delete|opschonen|leegmaken/,
+  /public(e|a)|publish|online zet|deploy/,
+  /merg|samenvoeg/,
+  /install|pakket toevoegen/,
   /rechten|account|toegangsrecht|beheerder|permissions/,
 ];
 
@@ -61,14 +61,15 @@ function tekstVan(actie: Actie): string {
 }
 
 function isBetalen(actie: Actie): boolean {
-  return /betal|afrekenen/.test(tekstVan(actie));
+  return EERST_JA_REGELS[1].test(tekstVan(actie));
 }
 
 export function mag(actie: Actie): Beslissing {
   const tekst = tekstVan(actie);
   if (NOOIT_REGELS.some((r) => r.test(tekst))) return 'nooit';
   if (EERST_JA_REGELS.some((r) => r.test(tekst))) return 'eerst-ja';
-  if (VANZELF_REGELS.some((r) => r.test(tekst))) return 'vanzelf';
+  // Alleen de soort kan iets vrijgeven. Vrije tekst (van een webpagina of een AI) kan enkel strenger maken.
+  if (VANZELF_REGELS.some((r) => r.test(actie.soort.toLowerCase().replace(/[-_]+/g, ' ')))) return 'vanzelf';
   return 'eerst-ja';
 }
 

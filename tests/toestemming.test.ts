@@ -268,3 +268,21 @@ test('stresstest: 200 willekeurige acties, nul uitgevoerd zonder de juiste ja en
   assert.ok(uitgevoerd > 0);
   for (const regel of log) assert.ok(regel.beslissing && 'toegestaan' in regel);
 });
+
+test('gewone werkwoordsvormen maken een vrije soort strenger, en vrije tekst geeft nooit iets vrij', () => {
+  for (const zin of ['betaal de factuur', 'verstuur dit nu', 'wis de map', 'publiceer de site', 'installeer het pakket', 'koop een abonnement', 'mail het resultaat']) {
+    assert.equal(mag({ soort: 'zoeken', omschrijving: zin, inhoud: '' }), 'eerst-ja', zin);
+    assert.equal(mag({ soort: 'zoeken', omschrijving: 'opdracht', inhoud: zin }), 'eerst-ja', zin);
+  }
+  assert.equal(mag({ soort: 'onbekend', omschrijving: 'bestand lezen in de werkmap', inhoud: 'testen' }), 'eerst-ja');
+});
+
+test('een aankoop met een ander woord dan betalen vraagt ook een klik', () => {
+  for (const soort of ['koop een licentie', 'betaal nu', 'bestelling plaatsen', 'geld overschrijven']) {
+    const t = new Toestemmingen();
+    const id = t.vraag({ soort, omschrijving: 'x', inhoud: 'x' }, 0);
+    assert.ok(id, soort);
+    assert.equal(t.geefJa(id, { bron: 'stem', nu: 1, voorgelezen: true, lolaPraat: false }), false, soort);
+    assert.equal(t.geefJa(id, { bron: 'klik', nu: 2 }), true, soort);
+  }
+});
