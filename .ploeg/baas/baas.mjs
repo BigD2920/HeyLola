@@ -49,22 +49,27 @@ const vinger = (map) => createHash("sha1").update(gewijzigd(map).map((f) => f + 
 
 // Zonder venster en zonder vragen: wat niet in regels.json is toegelaten, wordt door het programma zelf geweigerd.
 const bin = { kilocode: `${process.env.APPDATA}\\npm\\node_modules\\@kilocode\\cli\\node_modules\\@kilocode\\cli-windows-x64\\bin\\kilo.exe`, opencode: `${process.env.APPDATA}\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe` };
-const sessies = new Map(), STIL = 8 * 60_000;
+const sessies = new Map(), STIL = 4 * 60_000, VAST = /gratis limiet op|stond te lang stil|temporarily rate-limited|sign up for free|need to sign up/;
+const rust = (lid, min) => { for (const l of lid.agent === "opencode" && min === 20 ? ploeg().filter((x) => x.agent === "opencode") : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + min * 60_000); }; // de gratis limiet van OpenCode geldt voor al zijn modellen samen
 const ocLimiet = (vanaf) => { try { return readFileSync(`${process.env.USERPROFILE}\\.local\\share\\opencode\\log\\opencode.log`, "utf8").slice(-60_000).split("\n").some((r) => /Free usage limit reached/.test(r) && Date.parse(/timestamp=(\S+)/.exec(r)?.[1]) > vanaf); } catch { return false; } };
 function laat(id, tekst, minuten = 50) {
   const s = sessies.get(id); writeFileSync(`${s.map}\\.ploeg\\opdracht.md`, tekst);
-  s.loop = new Promise((klaar) => {
+  const stil = id.startsWith("nakijken-") ? 3 * 60_000 : STIL;
+  const keer = (n) => new Promise((klaar) => {
     const begin = Date.now(); let uit = "", laatst = begin, reden = "";
     const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json` } });
     const lees = (d) => { laatst = Date.now(); uit = (uit + d).slice(-200_000); appendFileSync(`${hier}\\logs\\${id}.log`, d); s.ses ??= /"sessionID":"(ses_\w+)"/.exec(uit)?.[1]; };
     k.stdout.on("data", lees); k.stderr.on("data", lees);
     const kijk = setInterval(() => {
-      if (s.lid.agent === "opencode" && ocLimiet(begin)) reden = "gratis limiet op"; else if (Date.now() - laatst > STIL) reden = "stond 8 minuten stil"; else if (Date.now() - begin > minuten * 60_000) reden = "duurde te lang";
+      if (s.lid.agent === "opencode" && ocLimiet(begin)) reden = "gratis limiet op"; else if (Date.now() - laatst > stil) reden = "stond te lang stil"; else if (Date.now() - begin > minuten * 60_000) reden = "duurde te lang";
       if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"]); }
     }, 15_000);
     k.on("error", (e) => { clearInterval(kijk); klaar({ code: 1, uit: String(e) }); });
-    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op") staat.pauze[s.lid.id] = Date.now() + 20 * 60_000; klaar({ code: code ?? 1, uit: `${uit}\n${reden}` }); });
+    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op") rust(s.lid, 20); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
+      if (!reden && n < 6 && /Another Kilo account operation is running/.test(uit.slice(-3000))) return void slaap(4000 + Math.random() * 12_000).then(() => keer(n + 1)).then(klaar); // twee Kilo's tegelijk: even wachten en opnieuw
+      klaar({ code: code ?? 1, uit: `${uit}\n${reden}` }); });
   });
+  s.loop = keer(0);
 }
 async function start(lid, taakId, naam, vraag, basis) {
   const id = `${taakId}-${lid.id}-${Date.now().toString(36).slice(-4)}`, map = `${wortel}\\${id}`;
@@ -86,9 +91,15 @@ async function sluit(id) {
 async function buiten(taakId, naam) { // wacht tot de app zelf klaar.md schrijft; daarna gewone controle en nakijkbeurt
   const id = `${taakId}-${naam}`, map = `${wortel}\\${id}`;
   if (!existsSync(map)) { const w = git(repo, "worktree", "add", "-b", `ai/${naam}/${id}-${Date.now().toString(36).slice(-4)}`, map, "ploeg/samen"); if (w.status) return log(`${id}: ${w.stderr.slice(-200)}`); koppel(map); }
-  const t = (staat.taken[taakId] ??= { pogingen: 0 }); delete t.hervat; Object.assign(t, { stand: "wacht op start met de hand", wie: naam, sessie: id, fout: "" }); bewaar();
-  for (;;) {
+  const t = (staat.taken[taakId] ??= { pogingen: 0 }); delete t.hervat; Object.assign(t, { stand: "wacht op start met de hand", wie: naam, sessie: id, fout: "" }); t.sinds ??= Date.now(); bewaar();
+  const mag = lees()[taakId].mag.map((m) => new RegExp(m)), tak = `ai/${naam}/${taakId}`; // een programma dat online werkt (Freebuff) levert via deze tak op GitHub
+  for (let n = 0; ; n++) {
     if (existsSync(`${map}\\.ploeg\\klaar.md`)) break;
+    if (n % 3 === 0 && git(repo, "fetch", "-q", "origin", `+refs/heads/${tak}:refs/remotes/origin/${tak}`).status === 0) {
+      const f = git(repo, "diff", "--name-only", "--diff-filter=AM", `ploeg/samen...origin/${tak}`).stdout.split("\n").filter((x) => mag.some((m) => m.test(x)));
+      if (f.length && git(map, "checkout", `origin/${tak}`, "--", ...f).status === 0) { git(map, "reset", "-q"); writeFileSync(`${map}\\.ploeg\\klaar.md`, `Opgehaald van ${tak}: ${f.join(", ")}\n`); log(`${taakId}: werk van ${naam} opgehaald van GitHub`); break; }
+    }
+    if (Date.now() - t.sinds > 45 * 60_000 && !gewijzigd(map).length) { const e = js("extern.json", {}); delete e[taakId]; writeFileSync(`${hier}\\extern.json`, JSON.stringify(e)); log(`${taakId}: niets gekregen van ${naam} na 45 minuten, een andere AI neemt over`); }
     if (gewijzigd(map).length && t.stand !== "bezig") { t.stand = "bezig"; bewaar(); }
     if (js("extern.json", {})[taakId] !== naam) { t.stand = "klaargezet"; if (gewijzigd(map).length) t.hervat = id; return; }
     await slaap(20_000);
@@ -99,7 +110,9 @@ function hervat(taakId, lid) {
   const t = staat.taken[taakId], id = t?.hervat, map = `${wortel}\\${id}`; if (!id) return; delete t.hervat;
   if (!existsSync(map)) return;
   let ses; if (t.wie === lid.id) try { ses = /"sessionID":"(ses_\w+)"/.exec(readFileSync(`${hier}\\logs\\${id}.log`, "utf8"))?.[1]; } catch { /* geen log */ }
-  koppel(map); sessies.set(id, { lid, map, ses }); log(`${id}: hervat door ${lid.id}`);
+  koppel(map); sessies.set(id, { lid, map, ses });
+  if (existsSync(`${map}\\.ploeg\\klaar.md`)) { sessies.get(id).loop = Promise.resolve({ code: 0, uit: "" }); log(`${id}: was al gebouwd, gaat meteen naar de controle`); return id; }
+  log(`${id}: hervat door ${lid.id}`);
   laat(id, `Dit werk werd onderbroken. Lees .ploeg/taken/${taakId}.md en kijk met git status en git diff wat er al is. Maak de taak helemaal af, begin niet opnieuw en stel geen vragen. Toegelaten opdrachten, een per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Schrijf .ploeg/klaar.md pas als alles groen is.${t.les ? ` Een eerdere poging werd hierom afgekeurd: ${t.les.slice(0, 3300)}` : ""}`);
   return id;
 }
@@ -128,8 +141,11 @@ const vrij = (niet = []) => ploeg().filter((l) => !niet.includes(l.familie) && !
 const bezig = new Map();
 const punt = (id, n) => (staat.punten[id] = (staat.punten[id] ?? 0) + n);
 
+function gezegd(uit) { // laatste tekst van de AI die met GOED of AANPASSEN begint
+  let t = ""; for (const r of uit.split("\n")) try { const p = JSON.parse(r).part; if (p?.type === "text" && /^\W*(GOED|AANPASSEN)\b/.test(p.text)) t = p.text.trim(); } catch { /* halve regel */ } return t;
+}
 async function kijkNa(taakId, taak, bouwer, map) {
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 12; k++) {
     let lid; while (!(lid = vrij([bouwer.familie]))) await slaap(30_000);
     bezig.set(lid.id, `nakijken ${taakId}`);
     try {
@@ -139,19 +155,19 @@ async function kijkNa(taakId, taak, bouwer, map) {
       const c = git(map, "commit-tree", t, "-p", "HEAD", "-m", `nakijken ${taakId}`).stdout.trim();
       git(map, "reset", "-q"); git(repo, "branch", tak, c);
       const s = await start(lid, `nakijken-${taakId}`, `Nakijken: ${taak.naam}`,
-        `Je bent een strenge nakijker. Een andere AI maakte de laatste commit. Lees .ploeg/taken/${taakId}.md, de stap in .ploeg/BOUWPLAN.md en de gewijzigde bestanden: ${gewijzigd(map).join(", ")} (git diff HEAD~1). Zoek echte fouten: iets uit de taak dat ontbreekt, een test die de echte code niet raakt, een onveilig gat, een geval dat stukgaat. Draai de tests. Wijzig geen code. Schrijf alleen .ploeg/oordeel.md: regel 1 is precies GOED of AANPASSEN, daarna hoogstens 8 genummerde punten met bestand, regel en bewijs. Kleine smaakpunten tellen niet. ${existsSync(`${map}\\.ploeg\\skill.md`) ? `Beoordeel ook deze gedeelde uitleg en schrijf SKILL GOED of SKILL NEE op een eigen regel (GOED alleen als ze klopt en een andere AI helpt): <<<${readFileSync(`${map}\\.ploeg\\skill.md`, "utf8").slice(0, 3000)}>>> ` : ""}Sluit af met één regel, eerlijk en zonder afronding naar boven: SCORES {"code-correctheid":0,"code-kwaliteit":0,"code-veiligheid":0,"tests-dekking":0,"tests-kwaliteit":0,"sterkte":"één zin","verbeterpunt":"één zin","bewijs":"welke bestanden en welke testuitkomst"} met elk getal van 0 tot 100. Stel geen vragen.`, tak);
+        `Je bent een strenge nakijker. Een andere AI maakte de laatste commit. Lees .ploeg/taken/${taakId}.md, de stap in .ploeg/BOUWPLAN.md en de gewijzigde bestanden: ${gewijzigd(map).join(", ")} (git diff HEAD~1). Zoek echte fouten: iets uit de taak dat ontbreekt, een test die de echte code niet raakt, een onveilig gat, een geval dat stukgaat. Draai de tests. Toegelaten opdrachten: npm test, npm run lint, npm run build, npx tsx --test <bestand>, git status, git diff. Al de rest (ook echo, tsc, node -e, tsx --eval) wordt geweigerd, probeer het niet en redeneer dan vanuit de code. Wijzig geen code. Schrijf alleen .ploeg/oordeel.md: regel 1 is precies GOED of AANPASSEN, daarna hoogstens 8 genummerde punten met bestand, regel en bewijs. Kleine smaakpunten tellen niet. ${existsSync(`${map}\\.ploeg\\skill.md`) ? `Beoordeel ook deze gedeelde uitleg en schrijf SKILL GOED of SKILL NEE op een eigen regel (GOED alleen als ze klopt en een andere AI helpt): <<<${readFileSync(`${map}\\.ploeg\\skill.md`, "utf8").slice(0, 3000)}>>> ` : ""}Sluit af met één regel, eerlijk en zonder afronding naar boven: SCORES {"code-correctheid":0,"code-kwaliteit":0,"code-veiligheid":0,"tests-dekking":0,"tests-kwaliteit":0,"sterkte":"één zin","verbeterpunt":"één zin","bewijs":"welke bestanden en welke testuitkomst"} met elk getal van 0 tot 100. Stel geen vragen.`, tak);
       if (!s) { staat.pauze[lid.id] = Date.now() + 30 * 60_000; continue; }
-      await wacht(s, 25);
+      const r = await wacht(s);
       const o = `${wortel}\\${s}\\.ploeg\\oordeel.md`;
-      if (!existsSync(o)) { await stuur(s, "Schrijf nu .ploeg/oordeel.md zoals gevraagd."); await slaap(5000); await wacht(s, 10); }
-      const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : "";
+      if (!existsSync(o) && !gezegd(r.uit) && !VAST.test(r.uit.slice(-3000))) { await stuur(s, "Schrijf nu .ploeg/oordeel.md zoals gevraagd."); await slaap(5000); await wacht(s, 10); }
+      const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : gezegd(r.uit);
       await sluit(s);
       if (/^\W*(GOED|AANPASSEN)/i.test(tekst)) {
         try {
           const { sterkte, verbeterpunt, bewijs, ...scores } = JSON.parse(/SCORES\s*[:=]?\s*(\{[\s\S]*?\})/.exec(tekst)[1]);
           appendFileSync(`${hier}\\scores.jsonl`, JSON.stringify({ taak: taakId, nakijker: lid.id, bouwer: bouwer.id, scores, sterkte, verbeterpunt, bewijs: `${bewijs} (oordeel ${/^\W*GOED/i.test(tekst) ? "GOED" : "AANPASSEN"}, lint, tests en build automatisch gedraaid)` }) + "\n");
         } catch { log(`geen scores van ${lid.id} over ${taakId}`); } punt(lid.id, 1); return { lid, goed: /^\W*GOED/i.test(tekst), tekst: tekst.slice(0, 4000) }; }
-      log(`geen oordeel van ${lid.id} over ${taakId}`); punt(lid.id, -1); staat.pauze[lid.id] = Date.now() + 30 * 60_000;
+      log(`geen oordeel van ${lid.id} over ${taakId}`); if (!VAST.test(r.uit.slice(-3000))) { punt(lid.id, -1); staat.pauze[lid.id] = Date.now() + 30 * 60_000; }
     } finally { bezig.delete(lid.id); bewaar(); }
   }
   return null;
@@ -219,16 +235,17 @@ async function doe(taakId, taak, lid) {
     let gelijk = "", nagekeken = 0;
     for (let ronde = 0; ; ronde++) {
       let w = await wacht(s);
-      if (!existsSync(`${map}\\.ploeg\\klaar.md`) && ronde === 0) { await stuur(s, "Ga verder tot alles uit .ploeg/taken/" + taakId + ".md af is en schrijf dan .ploeg/klaar.md. Werd een opdracht geweigerd, werk dan met de toegelaten opdrachten verder."); await slaap(5000); w = await wacht(s); }
-      if (!existsSync(`${map}\\.ploeg\\klaar.md`) && gewijzigd(map).length && /gratis limiet op|temporarily rate-limited|sign up for free|need to sign up/.test(w.uit.slice(-3000))) {
-        staat.pauze[lid.id] = Math.max(staat.pauze[lid.id] ?? 0, Date.now() + 20 * 60_000); t.pogingen--; t.hervat = s; t.stand = "klaargezet"; t.fout = "limiet op, het werk blijft bewaard en een andere AI neemt over"; return;
+      if (!existsSync(`${map}\\.ploeg\\klaar.md`) && ronde === 0 && !VAST.test(w.uit.slice(-3000))) { await stuur(s, "Ga verder tot alles uit .ploeg/taken/" + taakId + ".md af is en schrijf dan .ploeg/klaar.md. Werd een opdracht geweigerd, werk dan met de toegelaten opdrachten verder."); await slaap(5000); w = await wacht(s); }
+      if (!existsSync(`${map}\\.ploeg\\klaar.md`) && gewijzigd(map).length && VAST.test(w.uit.slice(-3000))) {
+        rust(lid, 10); t.pogingen--; t.hervat = s; t.stand = "klaargezet"; t.fout = "limiet op, het werk blijft bewaard en een andere AI neemt over"; return;
       }
       const { fout, bestanden, leeg } = await controleer(map, taak), druk = /temporarily rate-limited/.test(w.uit);
       if (leeg) { log(`${lid.id} maakte niets voor ${taakId}: ${w.uit.slice(-200)}`); punt(lid.id, -1); staat.pauze[lid.id] = Math.max(staat.pauze[lid.id] ?? 0, Date.now() + (druk ? 15 : 45) * 60_000); t.pogingen -= 0.5; t.stand = "klaargezet"; t.fout = "niets gemaakt, waarschijnlijk op zijn limiet"; await sluit(s); return; }
       if (!fout.length) {
         t.stand = "nakijken"; bewaar();
+        bezig.delete(lid.id); // wie op een oordeel wacht, mag intussen iets anders doen
         const na = await kijkNa(taakId, taak, lid, map);
-        if (!na) { t.stand = "wacht op nakijker"; t.fout = "geen enkele andere AI gaf een oordeel"; return; }
+        if (!na) { t.hervat = s; t.stand = "klaargezet"; t.fout = "geen enkele andere AI gaf een oordeel"; return; }
         t.nakijker = na.lid.id; mkdirSync(`${hier}\\oordelen`, { recursive: true });
         writeFileSync(`${hier}\\oordelen\\${taakId}-${++nagekeken}.md`, `Bouwer ${lid.model}, nakijker ${na.lid.model}\n\n${na.tekst}`);
         if (na.goed) {
