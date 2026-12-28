@@ -1,0 +1,159 @@
+{
+  "1-programma": {
+    "naam": "Stap 1: AI-programma starten",
+    "titel": "feat: AI-programma's veilig starten (stap 1, #520)",
+    "na": [],
+    "mag": [
+      "^server/programma\\.ts$",
+      "^tests/(programma\\.test\\.ts|nep-programma\\.mjs)$"
+    ],
+    "test": true
+  },
+  "4-toestemming": {
+    "naam": "Stap 4: toestemming",
+    "titel": "feat: wat Lola zelf mag en waarvoor ze een ja vraagt (stap 4, #543)",
+    "na": [],
+    "mag": [
+      "^server/toestemming\\.ts$",
+      "^tests/toestemming\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "5a-taken": {
+    "naam": "Stap 5a: takenlijst",
+    "titel": "feat: takenlijst met vaste overgangen (stap 5, #543)",
+    "na": [],
+    "mag": [
+      "^server/taken\\.ts$",
+      "^tests/taken\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "6a-stemmen": {
+    "naam": "Stap 6a: Nederlandse stemmen",
+    "titel": "feat: Nederlandse en Vlaamse stemmen kiezen, de logica (stap 6, #523)",
+    "na": [],
+    "mag": [
+      "^src/stemmen\\.ts$",
+      "^tests/stemmen\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "8a-rondes": {
+    "naam": "Stap 8a: wanneer een ronde mag",
+    "titel": "feat: regels voor achtergrondrondes (stap 8, #524)",
+    "na": [],
+    "mag": [
+      "^server/rondes\\.ts$",
+      "^tests/rondes\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "6b-praten": {
+    "naam": "Stap 6b: stemmen kiezen en onderbreken",
+    "titel": "feat: stem kiezen, beluisteren en Lola onderbreken (stap 6, #523)",
+    "na": [
+      "6a-stemmen"
+    ],
+    "mag": [
+      "^src/(App\\.tsx|types\\.ts|spraak\\.ts|components/SettingsView\\.tsx)$",
+      "^server/db\\.ts$",
+      "^tests/.*\\.test\\.ts$",
+      "^README\\.md$"
+    ],
+    "test": true
+  },
+  "2-claude": {
+    "naam": "Stap 2: Claude op stoel 1",
+    "titel": "feat: Claude als manager op stoel 1, standaard uit (stap 2, #520)",
+    "na": [
+      "1-programma",
+      "6b-praten"
+    ],
+    "mag": [
+      "^server/(managers|lola|db)\\.ts$",
+      "^server\\.ts$",
+      "^src/(types\\.ts|components/SettingsView\\.tsx)$",
+      "^tests/.*\\.(test\\.ts|mjs)$",
+      "^README\\.md$"
+    ],
+    "test": true
+  },
+  "8b-rondes": {
+    "naam": "Stap 8b: rondes laten lopen",
+    "titel": "feat: achtergrondrondes en eerlijk gewicht in de score (stap 8, #524)",
+    "na": [
+      "8a-rondes",
+      "2-claude"
+    ],
+    "mag": [
+      "^server\\.ts$",
+      "^server/(lola|db|rondes)\\.ts$",
+      "^src/(types\\.ts|components/(SettingsView|AgentsCitrepView)\\.tsx)$",
+      "^tests/.*\\.test\\.ts$",
+      "^README\\.md$"
+    ],
+    "test": true
+  },
+  "5b-uitdelen": {
+    "naam": "Stap 5b: taken uitdelen",
+    "titel": "feat: taken uitdelen aan Kilo en OpenCode met automatische controle (stap 5, #543)",
+    "na": [
+      "1-programma",
+      "4-toestemming",
+      "5a-taken"
+    ],
+    "mag": [
+      "^server/(uitdelen|nakijken)\\.ts$",
+      "^tests/(uitdelen|nakijken).*\\.(test\\.ts|mjs)$"
+    ],
+    "test": true
+  },
+  "5c-koppelen": {
+    "naam": "Stap 5c: alles aan Lola koppelen",
+    "titel": "feat: taken geven aan andere AI's vanuit het gesprek (stap 5, #543)",
+    "na": [
+      "5b-uitdelen",
+      "8b-rondes"
+    ],
+    "mag": [
+      "^server\\.ts$",
+      "^server/(lola|db|taken|uitdelen|toestemming)\\.ts$",
+      "^src/(types\\.ts|App\\.tsx|components/(ApprovalCard|SettingsView)\\.tsx)$",
+      "^tests/.*\\.(test\\.ts|mjs)$",
+      "^README\\.md$"
+    ],
+    "test": true
+  },
+  "7-meekijken": {
+    "naam": "Stap 7: meekijken",
+    "titel": "feat: meekijken wie wat doet (stap 7, #543)",
+    "na": [
+      "5c-koppelen"
+    ],
+    "mag": [
+      "^server\\.ts$",
+      "^server/(db|lola)\\.ts$",
+      "^src/(types\\.ts|App\\.tsx|meekijken\\.ts|components/[A-Za-z]+\\.tsx)$",
+      "^tests/.*\\.test\\.ts$",
+      "^README\\.md$"
+    ],
+    "test": true
+  },
+  "9-stresstest": {
+    "naam": "Stap 9: stresstest",
+    "titel": "test: npm run stress met nagemaakte AI's (stap 9, #527)",
+    "na": [
+      "7-meekijken"
+    ],
+    "mag": [
+      "^scripts/stress.*\\.(ts|mjs)$",
+      "^tests/.*\\.(test\\.ts|mjs)$",
+      "^package\\.json$",
+      "^README\\.md$",
+      "^server/[a-z]+\\.ts$",
+      "^server\\.ts$"
+    ],
+    "test": true
+  }
+}

@@ -1,0 +1,247 @@
+// Ploegbaas voor Hey Lola: deelt taken uit in Orchestrator, controleert zelf, laat een andere AI-familie nakijken,
+// voegt goed werk samen in ploeg/samen en pusht. Mergen naar main doet hij nooit. Stand: staat.json, verslag: verslag.md
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+
+const hier = import.meta.dirname, repo = `${hier}\\repo`;
+const ao = `${process.env.LOCALAPPDATA}\\Programs\\agent-orchestrator\\resources\\daemon\\ao.exe`;
+const wortel = `${hier}\\werk`;
+const TEGELIJK = 6, RONDES = 2, KANSEN = 12;
+const vast = [
+  { id: "kilo-auto", agent: "kilocode", model: "kilo/kilo-auto/free", familie: "kilo-auto" },
+  { id: "big-pickle", agent: "opencode", model: "opencode/big-pickle", familie: "pickle" },
+  { id: "flint", agent: "kilocode", model: "kilo/recursive/flint-v1.1:free", familie: "flint" },
+  { id: "particle", agent: "kilocode", model: "kilo/particle-ai/particle-1:free", familie: "particle" },
+  { id: "kilo-open", agent: "kilocode", model: "kilo/openrouter/free", familie: "openrouter" },
+  { id: "deepseek", agent: "opencode", model: "opencode/deepseek-v4.1-flash-free", familie: "deepseek" },
+];
+const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim(), "i");
+const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
+const vandaag = () => new Date().toISOString().slice(0, 10);
+const ploeg = () => { const d = js("deelname.json", {}); return js("ploeg.json", []).filter((l) => d[l.id]?.dag === vandaag()); }; // eerst sitrep en denktank, dan pas Hey Lola
+const pad = `${hier}\\staat.json`;
+const staat = existsSync(pad) ? JSON.parse(readFileSync(pad, "utf8")) : { taken: {}, pauze: {}, punten: {} };
+const bewaar = () => {
+  writeFileSync(pad, JSON.stringify(staat, null, 2));
+  writeFileSync(`${hier}\\verslag.md`, `# Ploeg Hey Lola ${new Date().toISOString()}\n\n` + Object.entries(staat.taken).map(([id, t]) =>
+    `- **${id}**: ${t.stand}${t.wie ? `, bouwer ${t.wie}` : ""}${t.nakijker ? `, nagekeken door ${t.nakijker}` : ""}, sessie ${t.sessie ?? "-"}, pogingen ${t.pogingen}${t.fout ? `\n  - ${t.fout.replace(/\n/g, "\n    ").slice(0, 900)}` : ""}`).join("\n") +
+    `\n\nPauze: ${JSON.stringify(staat.pauze)}\n`);
+};
+const log = (s) => appendFileSync(`${hier}\\baas.log`, `${new Date().toISOString()} ${s}\n`);
+const slaap = (ms) => new Promise((r) => setTimeout(r, ms));
+const git = (map, ...a) => spawnSync("git", ["-C", map, ...a], { encoding: "utf8" });
+const draai = (cmd, args, o = {}) => new Promise((klaar) => {
+  const k = spawn(cmd, args, { windowsHide: true, ...o }); let uit = "";
+  k.stdout.on("data", (d) => (uit += d)); k.stderr.on("data", (d) => (uit += d));
+  const t = o.max ? setTimeout(() => spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"]), o.max) : null;
+  k.on("error", (e) => klaar({ code: 1, uit: String(e) })); k.on("close", (code) => { clearTimeout(t); klaar({ code, uit }); });
+});
+const npm = (map, ...a) => draai("cmd.exe", ["/d", "/s", "/c", "npm.cmd", ...a], { cwd: map, max: 300_000, env: { ...process.env, GEMINI_API_KEY: "", GROQ_API_KEY: "", OPENROUTER_API_KEY: "" } });
+
+function koppel(map) { // zelfde node_modules voor iedereen, zonder kopie
+  if (!existsSync(`${map}\\node_modules`)) spawnSync("cmd.exe", ["/c", "mklink", "/J", `${map}\\node_modules`, `${repo}\\node_modules`]);
+  const uit = `${repo}\\.git\\info\\exclude`;
+  if (!readFileSync(uit, "utf8").includes(".ploeg/opdracht.md")) appendFileSync(uit, "\n.ploeg/klaar.md\n.ploeg/skill.md\n.ploeg/opdracht.md\n.ploeg/oordeel.md\nnode_modules\n");
+}
+const gewijzigd = (map) => git(map, "status", "--porcelain", "-uall").stdout.split("\n").filter(Boolean).map((r) => r.slice(3).trim().replace(/^"|"$/g, ""));
+const vinger = (map) => createHash("sha1").update(gewijzigd(map).map((f) => f + (existsSync(`${map}\\${f}`) ? readFileSync(`${map}\\${f}`) : "")).join("\0")).digest("hex");
+
+// Zonder venster en zonder vragen: wat niet in regels.json is toegelaten, wordt door het programma zelf geweigerd.
+const bin = { kilocode: `${process.env.APPDATA}\\npm\\node_modules\\@kilocode\\cli\\node_modules\\@kilocode\\cli-windows-x64\\bin\\kilo.exe`, opencode: `${process.env.APPDATA}\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe` };
+const sessies = new Map(), STIL = 8 * 60_000;
+const ocLimiet = (vanaf) => { try { return readFileSync(`${process.env.USERPROFILE}\\.local\\share\\opencode\\log\\opencode.log`, "utf8").slice(-60_000).split("\n").some((r) => /Free usage limit reached/.test(r) && Date.parse(/timestamp=(\S+)/.exec(r)?.[1]) > vanaf); } catch { return false; } };
+function laat(id, tekst, minuten = 50) {
+  const s = sessies.get(id); writeFileSync(`${s.map}\\.ploeg\\opdracht.md`, tekst);
+  s.loop = new Promise((klaar) => {
+    const begin = Date.now(); let uit = "", laatst = begin, reden = "";
+    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json` } });
+    const lees = (d) => { laatst = Date.now(); uit = (uit + d).slice(-200_000); appendFileSync(`${hier}\\logs\\${id}.log`, d); s.ses ??= /"sessionID":"(ses_\w+)"/.exec(uit)?.[1]; };
+    k.stdout.on("data", lees); k.stderr.on("data", lees);
+    const kijk = setInterval(() => {
+      if (s.lid.agent === "opencode" && ocLimiet(begin)) reden = "gratis limiet op"; else if (Date.now() - laatst > STIL) reden = "stond 8 minuten stil"; else if (Date.now() - begin > minuten * 60_000) reden = "duurde te lang";
+      if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"]); }
+    }, 15_000);
+    k.on("error", (e) => { clearInterval(kijk); klaar({ code: 1, uit: String(e) }); });
+    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op") staat.pauze[s.lid.id] = Date.now() + 20 * 60_000; klaar({ code: code ?? 1, uit: `${uit}\n${reden}` }); });
+  });
+}
+async function start(lid, taakId, naam, vraag, basis) {
+  const id = `${taakId}-${lid.id}-${Date.now().toString(36).slice(-4)}`, map = `${wortel}\\${id}`;
+  mkdirSync(wortel, { recursive: true }); mkdirSync(`${hier}\\logs`, { recursive: true });
+  const w = git(repo, "worktree", "add", "-b", `ai/${lid.id}/${id}`, map, basis);
+  if (w.status !== 0) { log(`start mislukt ${id}: ${w.stderr.slice(-300)}`); return null; }
+  koppel(map); sessies.set(id, { lid, map }); laat(id, `# ${naam}\n\n${vraag}\n`);
+  return id;
+}
+const wacht = (id) => sessies.get(id).loop;
+const stuur = async (id, tekst) => { await sessies.get(id).loop; laat(id, tekst, 30); };
+async function sluit(id) {
+  const { map, loop } = sessies.get(id); await loop;
+  spawnSync("cmd.exe", ["/d", "/c", "rmdir", `${map}\\node_modules`]); // alleen de koppeling weg, nooit de echte map
+  if (existsSync(`${map}\\node_modules`)) return log(`${id}: koppeling blijft staan, map niet opgeruimd`);
+  git(repo, "worktree", "remove", "--force", map);
+}
+
+function hervat(taakId, lid) {
+  const t = staat.taken[taakId], id = t?.hervat, map = `${wortel}\\${id}`; if (!id) return; delete t.hervat;
+  if (!existsSync(map)) return;
+  let ses; if (t.wie === lid.id) try { ses = /"sessionID":"(ses_\w+)"/.exec(readFileSync(`${hier}\\logs\\${id}.log`, "utf8"))?.[1]; } catch { /* geen log */ }
+  koppel(map); sessies.set(id, { lid, map, ses }); log(`${id}: hervat door ${lid.id}`);
+  laat(id, `Dit werk werd onderbroken. Lees .ploeg/taken/${taakId}.md en kijk met git status en git diff wat er al is. Maak de taak helemaal af, begin niet opnieuw en stel geen vragen. Toegelaten opdrachten, een per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Schrijf .ploeg/klaar.md pas als alles groen is.${t.les ? ` Een eerdere poging werd hierom afgekeurd: ${t.les.slice(0, 1500)}` : ""}`);
+  return id;
+}
+async function controleer(map, taak) {
+  const fout = [], bestanden = gewijzigd(map);
+  if (!bestanden.length) return { fout: ["Er is nog niets gemaakt."], bestanden, leeg: true };
+  const vreemd = bestanden.filter((f) => !taak.mag.some((m) => new RegExp(m).test(f)));
+  if (vreemd.length) fout.push(`Deze bestanden horen niet bij je taak, zet ze terug of haal ze weg: ${vreemd.join(", ")}`);
+  for (const f of bestanden) {
+    if (!existsSync(`${map}\\${f}`)) { fout.push(`${f} is verwijderd, zet het terug`); continue; }
+    const t = readFileSync(`${map}\\${f}`, "utf8");
+    if (PRIVE.test(t) || /ghp_|github_pat_|BEGIN [A-Z ]*PRIVATE KEY/i.test(t)) fout.push(`${f}: bevat een naam, werkgever, adres of sleutel. Haal dat weg.`);
+    if (/assert(\.ok)?\(\s*true\s*[,)]|\b(test|it|describe)\.(skip|only|todo)\b|skip:\s*true|@ts-nocheck|eslint-disable/.test(t)) fout.push(`${f}: bevat een test die niets bewijst, een overgeslagen test of een uitgezette controle.`);
+  }
+  if (taak.test && !bestanden.some((f) => /^tests\/.*\.test\.ts$/.test(f))) fout.push("Er is geen nieuwe of gewijzigde test in tests/.");
+  if (fout.length) return { fout, bestanden };
+  for (const [naam, a] of [["lint", ["run", "lint"]], ["test", ["test"]], ["build", ["run", "build"]]]) {
+    const r = await npm(map, ...a);
+    if (r.code !== 0) { fout.push(`npm ${naam} faalt:\n${r.uit.replace(/\x1b\[[0-9;]*m/g, "").slice(-1800)}`); break; }
+  }
+  return { fout, bestanden };
+}
+
+const vrij = (niet = []) => ploeg().filter((l) => !niet.includes(l.familie) && !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id))
+  .sort((a, b) => (staat.punten[b.id] ?? 0) - (staat.punten[a.id] ?? 0))[0];
+const bezig = new Map();
+const punt = (id, n) => (staat.punten[id] = (staat.punten[id] ?? 0) + n);
+
+async function kijkNa(taakId, taak, bouwer, map) {
+  for (let k = 0; k < 3; k++) {
+    let lid; while (!(lid = vrij([bouwer.familie]))) await slaap(30_000);
+    bezig.set(lid.id, `nakijken ${taakId}`);
+    try {
+      const tak = `ploeg/nakijken-${taakId}-${Date.now().toString(36).slice(-4)}`; // momentopname: de nakijker werkt in een eigen kopie
+      git(map, "add", "-A", "--", ...gewijzigd(map));
+      const t = git(map, "write-tree").stdout.trim();
+      const c = git(map, "commit-tree", t, "-p", "HEAD", "-m", `nakijken ${taakId}`).stdout.trim();
+      git(map, "reset", "-q"); git(repo, "branch", tak, c);
+      const s = await start(lid, `nakijken-${taakId}`, `Nakijken: ${taak.naam}`,
+        `Je bent een strenge nakijker. Een andere AI maakte de laatste commit. Lees .ploeg/taken/${taakId}.md, de stap in .ploeg/BOUWPLAN.md en de gewijzigde bestanden: ${gewijzigd(map).join(", ")} (git diff HEAD~1). Zoek echte fouten: iets uit de taak dat ontbreekt, een test die de echte code niet raakt, een onveilig gat, een geval dat stukgaat. Draai de tests. Wijzig geen code. Schrijf alleen .ploeg/oordeel.md: regel 1 is precies GOED of AANPASSEN, daarna hoogstens 8 genummerde punten met bestand, regel en bewijs. Kleine smaakpunten tellen niet. ${existsSync(`${map}\\.ploeg\\skill.md`) ? `Beoordeel ook deze gedeelde uitleg en schrijf SKILL GOED of SKILL NEE op een eigen regel (GOED alleen als ze klopt en een andere AI helpt): <<<${readFileSync(`${map}\\.ploeg\\skill.md`, "utf8").slice(0, 3000)}>>> ` : ""}Sluit af met één regel, eerlijk en zonder afronding naar boven: SCORES {"code-correctheid":0,"code-kwaliteit":0,"code-veiligheid":0,"tests-dekking":0,"tests-kwaliteit":0,"sterkte":"één zin","verbeterpunt":"één zin","bewijs":"welke bestanden en welke testuitkomst"} met elk getal van 0 tot 100. Stel geen vragen.`, tak);
+      if (!s) { staat.pauze[lid.id] = Date.now() + 30 * 60_000; continue; }
+      await wacht(s, 25);
+      const o = `${wortel}\\${s}\\.ploeg\\oordeel.md`;
+      if (!existsSync(o)) { await stuur(s, "Schrijf nu .ploeg/oordeel.md zoals gevraagd."); await slaap(5000); await wacht(s, 10); }
+      const tekst = existsSync(o) ? readFileSync(o, "utf8").trim() : "";
+      await sluit(s);
+      if (/^\W*(GOED|AANPASSEN)/i.test(tekst)) {
+        try {
+          const { sterkte, verbeterpunt, bewijs, ...scores } = JSON.parse(/SCORES\s*[:=]?\s*(\{[\s\S]*?\})/.exec(tekst)[1]);
+          appendFileSync(`${hier}\\scores.jsonl`, JSON.stringify({ taak: taakId, nakijker: lid.id, bouwer: bouwer.id, scores, sterkte, verbeterpunt, bewijs: `${bewijs} (oordeel ${/^\W*GOED/i.test(tekst) ? "GOED" : "AANPASSEN"}, lint, tests en build automatisch gedraaid)` }) + "\n");
+        } catch { log(`geen scores van ${lid.id} over ${taakId}`); } punt(lid.id, 1); return { lid, goed: /^\W*GOED/i.test(tekst), tekst: tekst.slice(0, 4000) }; }
+      log(`geen oordeel van ${lid.id} over ${taakId}`); punt(lid.id, -1); staat.pauze[lid.id] = Date.now() + 30 * 60_000;
+    } finally { bezig.delete(lid.id); bewaar(); }
+  }
+  return null;
+}
+
+async function bewaarSkill(taakId, map, lid, na) { // alleen skills die de nakijker goedkeurde, worden gedeeld
+  const p = `${map}\\.ploeg\\skill.md`; if (!existsSync(p) || !/SKILL GOED/i.test(na.tekst)) return;
+  const t = readFileSync(p, "utf8"), naam = /^name:\s*([a-z0-9-]{3,60})\s*$/m.exec(t)?.[1];
+  if (!naam || !/^description:\s*\S/m.test(t) || t.length > 5000 || PRIVE.test(t)) return log(`skill van ${taakId} niet bruikbaar`);
+  mkdirSync(`${hier}\\skills\\${naam}`, { recursive: true }); writeFileSync(`${hier}\\skills\\${naam}\\SKILL.md`, `${t.trim()}\n\n_Geschreven door ${lid.id}, nagekeken door ${na.lid.id}._\n`);
+  await omBeurt(async () => {
+    mkdirSync(`${repo}\\.ploeg\\skills\\${naam}`, { recursive: true }); writeFileSync(`${repo}\\.ploeg\\skills\\${naam}\\SKILL.md`, t);
+    git(repo, "add", ".ploeg/skills"); git(repo, "commit", "-m", `skill: ${naam}`); git(repo, "push", "origin", "ploeg/samen");
+  });
+}
+let slot = Promise.resolve();
+const omBeurt = (f) => (slot = slot.then(f, f));
+function maakKlaar() {
+  git(repo, "fetch", "-q", "origin"); const m = git(repo, "merge", "--no-edit", "origin/main");
+  if (m.status !== 0) { git(repo, "merge", "--abort"); return log("ploeg/klaar niet bijgewerkt: main botst"); }
+  const env = { ...process.env, GIT_INDEX_FILE: `${hier}\\klaar.index` }, g = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", env });
+  g("read-tree", "HEAD"); g("rm", "-r", "-q", "--cached", "--ignore-unmatch", ".ploeg", "kilo.json", "opencode.json"); const boom = g("write-tree").stdout.trim();
+  const oud = git(repo, "rev-parse", "-q", "--verify", "origin/ploeg/klaar").stdout.trim(), af = Object.entries(staat.taken).filter(([, t]) => t.stand === "klaar").map(([id]) => id);
+  const c = git(repo, "commit-tree", boom, "-p", "origin/main", ...(oud ? ["-p", oud] : []), "-m", `Hey Lola: ${af.join(", ") || "tussenstand"}`).stdout.trim();
+  const p = git(repo, "push", "-q", "origin", `${c}:refs/heads/ploeg/klaar`); log(p.status ? `ploeg/klaar: ${p.stderr.slice(-200)}` : `ploeg/klaar bijgewerkt: ${af.join(", ")}`);
+}
+async function voegSamen(taakId, taak, map, bestanden, bouwer, na) {
+  return omBeurt(async () => {
+    git(map, "add", "--", ...bestanden);
+    const c = git(map, "commit", "-m", taak.titel, "-m", `Gebouwd door ${bouwer.model}, nagekeken door ${na.lid.model}. Lint, tests en build slaagden op Windows.`);
+    if (c.status !== 0) return `commit mislukt: ${c.stderr || c.stdout}`;
+    const sha = git(map, "rev-parse", "HEAD").stdout.trim();
+    const m = git(repo, "merge", "--no-ff", "-m", `samenvoegen: ${taakId}`, sha);
+    if (m.status !== 0) { git(repo, "merge", "--abort"); git(map, "reset", "--soft", "HEAD~1"); return `botst met ander werk: ${m.stdout.slice(-600)}`; }
+    for (const a of [["run", "lint"], ["test"], ["run", "build"]]) {
+      const r = await npm(repo, ...a);
+      if (r.code !== 0) { git(repo, "reset", "--hard", "HEAD~1"); git(map, "reset", "--soft", "HEAD~1"); return `samen met het andere werk faalt npm ${a.join(" ")}:\n${r.uit.slice(-1500)}`; }
+    }
+    const p = git(repo, "push", "origin", "ploeg/samen"); if (p.status !== 0) log(`push: ${p.stderr.slice(-300)}`);
+    return null;
+  });
+}
+
+async function doe(taakId, taak, lid) {
+  const bestaand = hervat(taakId, lid);
+  const t = (staat.taken[taakId] ??= { stand: "klaargezet", pogingen: 0 });
+  Object.assign(t, { stand: "bezig", wie: lid.id, fout: "", nakijker: "", pogingen: t.pogingen + 1 }); bezig.set(lid.id, taakId); bewaar();
+  const vraag = `Lees .ploeg/taken/${taakId}.md en voer die taak helemaal uit. Stel geen vragen en stop pas als .ploeg/klaar.md geschreven is. Kijk eerst in .ploeg/skills/ of een ander al opschreef hoe iets moet. Toegelaten opdrachten, telkens één per keer: npm test, npm run lint, npm run build, npx tsx --test <bestand>, node --check <bestand>, git status, git diff. Al de rest wordt geweigerd: gebruik je eigen hulpmiddelen om bestanden te lezen, te zoeken en te schrijven. Leerde je iets dat een andere AI later kan hergebruiken? Schrijf het in .ploeg/skill.md in deze vorm: eerst --- dan name: korte-naam-met-streepjes, dan description: wanneer je dit gebruikt, dan ---, dan hoogstens 25 regels stappen. Alleen als het echt nuttig is.` + (t.les ? ` Een vorige poging werd afgekeurd om deze redenen, vermijd ze: ${t.les.slice(0, 1500)}` : "");
+  try {
+    const s = bestaand ?? (await start(lid, taakId, taak.naam, vraag, "ploeg/samen"));
+    if (!s) { staat.pauze[lid.id] = Date.now() + 45 * 60_000; t.pogingen--; t.stand = "klaargezet"; return; }
+    t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
+    let gelijk = "", nagekeken = 0;
+    for (let ronde = 0; ; ronde++) {
+      let w = await wacht(s);
+      if (!existsSync(`${map}\\.ploeg\\klaar.md`) && ronde === 0) { await stuur(s, "Ga verder tot alles uit .ploeg/taken/" + taakId + ".md af is en schrijf dan .ploeg/klaar.md. Werd een opdracht geweigerd, werk dan met de toegelaten opdrachten verder."); await slaap(5000); w = await wacht(s); }
+      if (!existsSync(`${map}\\.ploeg\\klaar.md`) && gewijzigd(map).length && /gratis limiet op|temporarily rate-limited|sign up for free|need to sign up/.test(w.uit.slice(-3000))) {
+        staat.pauze[lid.id] = Math.max(staat.pauze[lid.id] ?? 0, Date.now() + 20 * 60_000); t.pogingen--; t.hervat = s; t.stand = "klaargezet"; t.fout = "limiet op, het werk blijft bewaard en een andere AI neemt over"; return;
+      }
+      const { fout, bestanden, leeg } = await controleer(map, taak), druk = /temporarily rate-limited/.test(w.uit);
+      if (leeg) { log(`${lid.id} maakte niets voor ${taakId}: ${w.uit.slice(-200)}`); punt(lid.id, -1); staat.pauze[lid.id] = Math.max(staat.pauze[lid.id] ?? 0, Date.now() + (druk ? 15 : 45) * 60_000); t.pogingen -= 0.5; t.stand = "klaargezet"; t.fout = "niets gemaakt, waarschijnlijk op zijn limiet"; await sluit(s); return; }
+      if (!fout.length) {
+        t.stand = "nakijken"; bewaar();
+        const na = await kijkNa(taakId, taak, lid, map);
+        if (!na) { t.stand = "wacht op nakijker"; t.fout = "geen enkele andere AI gaf een oordeel"; return; }
+        t.nakijker = na.lid.id; mkdirSync(`${hier}\\oordelen`, { recursive: true });
+        writeFileSync(`${hier}\\oordelen\\${taakId}-${++nagekeken}.md`, `Bouwer ${lid.model}, nakijker ${na.lid.model}\n\n${na.tekst}`);
+        if (na.goed) {
+          const f = await voegSamen(taakId, taak, map, bestanden, lid, na);
+          if (!f) { t.stand = "klaar"; t.fout = ""; await omBeurt(async () => maakKlaar()); punt(lid.id, 2); await bewaarSkill(taakId, map, lid, na); await sluit(s); return; }
+          fout.push(f);
+        } else fout.push(`De nakijker vond:\n${na.tekst}`);
+      }
+      t.fout = fout.join("\n"); t.stand = `terug, ronde ${ronde + 1}`; bewaar();
+      const nu = vinger(map);
+      if (ronde >= RONDES || (ronde && nu === gelijk)) { punt(lid.id, -2); t.les = t.fout; t.stand = t.pogingen >= KANSEN ? "VASTGELOPEN" : "klaargezet"; await sluit(s); return; }
+      gelijk = nu; rmSync(`${map}\\.ploeg\\klaar.md`, { force: true });
+      await stuur(s, `De ploegbaas keurde je werk nog niet goed. Los dit echt op, zonder tests af te zwakken, en schrijf daarna opnieuw .ploeg/klaar.md:\n${fout.map((x, i) => `${i + 1}. ${x}`).join("\n")}`);
+      await slaap(8000);
+    }
+  } catch (e) { log(`fout bij ${taakId}: ${e.stack}`); t.stand = "klaargezet"; t.fout = String(e).slice(0, 300); }
+  finally { bezig.delete(lid.id); bewaar(); }
+}
+
+const lopend = new Set();
+const pak = (id, taak, lid) => { lopend.add(id); doe(id, taak, lid).finally(() => lopend.delete(id)); };
+const lees = () => JSON.parse(readFileSync(`${hier}\\taken.json`, "utf8")); // mag tijdens het lopen aangevuld worden
+for (const [id, t] of Object.entries(staat.taken)) if (t.stand !== "klaar") { if (t.stand !== "klaargezet" && t.stand !== "VASTGELOPEN") { t.hervat = t.sessie; t.pogingen = Math.max(0, t.pogingen - 1); } if (t.stand === "VASTGELOPEN") t.pogingen = 0; t.stand = "klaargezet"; }
+for (const arg of process.argv.slice(2)) { const [id, lid, s] = arg.split("="); void s; pak(id, lees()[id], vast.find((l) => l.id === lid)); }
+const eind = Date.now() + 6 * 24 * 3600_000;
+while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
+  const taken = lees();
+  if ((staat.deelname !== vandaag() || Date.now() - (staat.deelnameTijd ?? 0) > 3 * 3600_000) && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore", detached: true }).unref(); }
+  const open = Object.entries(taken).filter(([id, t]) => !lopend.has(id) && !["klaar", "VASTGELOPEN"].includes(staat.taken[id]?.stand) && t.na.every((n) => staat.taken[n]?.stand === "klaar"));
+  for (const [id, taak] of open) {
+    if (bezig.size >= TEGELIJK) break;
+    const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
+    const lid = zelf || vrij(); if (!lid) break;
+    if (!existsSync(`${repo}\\.ploeg\\taken\\${id}.md`)) { log(`geen opdracht voor ${id}`); continue; }
+    pak(id, taak, lid); await slaap(4000);
+  }
+  if (!lopend.size && Object.keys(taken).every((id) => ["klaar", "VASTGELOPEN"].includes(staat.taken[id]?.stand))) { log("alles af of vastgelopen"); break; }
+  bewaar(); await slaap(30_000);
+}
+await Promise.allSettled([slot]); bewaar(); void readdirSync; void lopend;
