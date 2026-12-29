@@ -10,16 +10,21 @@ De bestanden staan in de map `lola` van de bouwploeg op de laptop. Een kopie zon
 | `aanzetten.mjs` | Zet aan wat uit staat. `--alles` = ook ploeg en schermpje. De knop "Por alle AI's" en `start.cmd` doen dit. |
 | `bewaker.mjs` | Windows-taak "Hey Lola bewaker", elke 5 minuten. Roept `aanzetten.mjs` op en herstart de ploeg als die vastzit. |
 | `baas.mjs` | De ploeg: deelt taken uit, test, laat nakijken, voegt samen. Schrijft via `status.mjs` elke 5 seconden `status.json`. |
-| `schermpje.ps1` | Het venstertje. Leest alleen `status.json` en `lokaal.json`, elke 2 seconden. Schrijft alleen zijn plaats en knoppen in `schermpje.json`. |
+| `schermpje.ps1` | Het venstertje. Leest alleen `status.json` en `lokaal.json`, elke 2 seconden. Schrijft alleen zijn plaats (`schermpje.json`) en de keuzes (`knoppen.json`). |
 | `lokaal.mjs` | De lokale AI. Start een eigen Ollama op poort 11435 en schrijft tests. Stand in `lokaal.json`, verslag in `lokaal.log`. |
 | `..\wakker.ps1` | Houdt de laptop wakker zolang de ploeg werkt. Het scherm mag dan wel uit. |
 
 ## Knoppen
 
-- **Lokale AI: AAN / UIT.** Uit maakt het bestand `lokaal.pauze` en maakt de videokaart vrij. START betekent dat het script stilligt; klikken start het.
-  WACHT betekent dat de lokale AI zelf pauzeert: op batterij, 84 graden of warmer (verder onder 70), of te weinig geheugen.
-- **Scherm blijft aan: AAN / UIT.** Vraagt Windows (SetThreadExecutionState) om scherm en laptop aan te laten. Er wordt geen instelling veranderd.
-  Sluit het schermpje, dan is alles vanzelf weer gewoon. Klep dicht = slaapstand: dat regelt Windows en deze knop houdt dat niet tegen.
+Groen = aan, grijs = uit. De keuzes staan in `knoppen.json`: `{"por":15,"lokaal":"beide"}`.
+
+- **Por**: Nu, Uit, 15, 30 of 60 minuten. `por-nu.mjs` roept de porstok op (`ao\porren.js`, bron: softwarefabriek `scripts/ploeg/porren.cjs`). Wie bezig is of op zijn limiet zit, krijgt niets. De laatste keer staat in `por.json`, het volledige verslag in `ao\porren.log`, de stand per aanbieder in `ao\aanbieders.json`.
+- **Scherm**: vraagt Windows (SetThreadExecutionState) om scherm en laptop aan te laten. Er wordt geen instelling veranderd en het stopt als het schermpje sluit. Klep dicht = slaapstand: dat regelt Windows, deze knop houdt dat niet tegen.
+- **Lokaal**: Uit (maakt `lokaal.pauze` en de videokaart vrij), Orchestrator + lokaal, of Enkel lokaal. Bij enkel lokaal krijgt geen enkele online AI werk; nakijken wacht. Wie al bezig was, maakt zijn beurt af.
+  De lokale AI pauzeert zelf op batterij, vanaf 84 graden (verder onder 70) en bij te weinig geheugen.
+
+Sluit iemand het schermpje met het kruisje, dan blijft het dicht tot de volgende porstok met de hand of `start.cmd`. Na een crash of herstart komt het vanzelf terug.
+De bewaker is een Windows-taak die tot ongeveer 27 januari 2027 loopt.
 
 ## Als iets hapert
 
