@@ -12,6 +12,13 @@ De bestanden staan in de map `lola` van de bouwploeg op de laptop. Een kopie zon
 | `baas.mjs` | De ploeg: deelt taken uit, test, laat nakijken, voegt samen. Schrijft via `status.mjs` elke 5 seconden `status.json`. |
 | `schermpje.ps1` | Het venstertje. Leest alleen `status.json` en `lokaal.json`, elke 2 seconden. Schrijft alleen zijn plaats (`schermpje.json`) en de keuzes (`knoppen.json`). |
 | `lokaal.mjs` | De lokale AI. Start een eigen Ollama op poort 11435 en schrijft tests. Stand in `lokaal.json`, verslag in `lokaal.log`. |
+| `koeling.mjs` | Hitterem voor de videokaart. Mag strenger, nooit losser zonder ja van de eigenaar. |
+| `status.mjs` | Rekent voortgang, fase en wie echt leeft uit. |
+| `stand.mjs` | Zet de voortgang op tak `ploeg/stand` voor andere pc's. |
+| `por-nu.mjs` | Roept de porstok op vanuit de knop of de bewaker. |
+| `herstart.mjs` | Herstart `baas`, `lokaal`, `schermpje` of `alles`. |
+| `terugzetten.mjs` | Zet een vroegere versie van een bestand terug. |
+| `bewaar.ps1` | Zet een kopie op GitHub en weigert bij een privéwoord. |
 | `..\wakker.ps1` | Houdt de laptop wakker zolang de ploeg werkt. Het scherm mag dan wel uit. |
 
 ## Knoppen
@@ -36,6 +43,17 @@ De bewaker is een Windows-taak die tot ongeveer 27 januari 2027 loopt.
 2. "STAAT STIL": `status.json` is ouder dan 90 seconden, dus `baas.mjs` ligt plat. De bewaker herstart binnen 5 minuten. Kijk in `baas.err`, `baas.log` en `bewaker.log`.
 3. Lokale AI vast: het script herstart Ollama zelf na 90 seconden zonder antwoord (180 bij het laden). Zit het script vast, dan doet de bewaker het. Stop nooit een andere Ollama dan de pid in `ollama-pid.json`.
 4. Ander lokaal model: zet de naam in `lokaal-model.txt` en haal het op met `ollama pull` (omgeving `OLLAMA_HOST=127.0.0.1:11435`).
+
+## Iets veilig aanpassen
+
+1. Pas het bestand aan in de map `lola` zelf, niet in `repo\.ploeg\baas`: dat is maar de kopie.
+2. `node --check <bestand>`. Een .ps1 bewaar je als UTF-8 met BOM.
+3. `node herstart.mjs schermpje` (of `baas`, `lokaal`, `alles`).
+4. Test wat je raakte: `knoptest.ps1` (knoppen), `orgtest.ps1` (organigram met verzonnen AI's), `portest.ps1` (echte por), `koeltest.ps1` (hitterem met lage grenzen). Kijk daarna enkele minuten mee in `baas.log` of `lokaal.log`.
+5. `powershell -NoProfile -ExecutionPolicy Bypass -File bewaar.ps1 -bericht "wat je deed"`.
+6. Fout? `node terugzetten.mjs <bestand> lijst` en dan `node terugzetten.mjs <bestand> <commit>`. Wat er stond, blijft bewaard als `.voorterug`.
+
+Nog niet geprobeerd: `herstart.mjs` met `baas`, `lokaal` of `alles`. Met `schermpje` werkt het.
 
 ## Regels
 
