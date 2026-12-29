@@ -9,6 +9,8 @@ import type {
   CitrepResponse,
   JuryEvaluator,
   LolaSettings,
+  ManagerInstelling,
+  ManagerInstellingen,
   ManagerSeatStatus,
   MemoryItem,
   ProviderUsage,
@@ -16,6 +18,8 @@ import type {
   TaskRecord,
   WorkflowStep,
 } from '../src/types.ts';
+import { lokaleDag } from './rondes.ts';
+import type { RondeStand } from './rondes.ts';
 
 const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
 const DB_PATH = path.join(DATA_DIR, 'lola.db');
@@ -109,6 +113,15 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS citrep_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dag TEXT NOT NULL,
+    bron TEXT NOT NULL DEFAULT 'handmatig',
+    gestart TEXT NOT NULL,
+    afgerond TEXT,
+    uitkomst TEXT NOT NULL DEFAULT 'bezig'
+  );
+
   CREATE TABLE IF NOT EXISTS approvals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER,
@@ -141,6 +154,21 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS manager_verbruik (
+    manager TEXT NOT NULL,
+    datum TEXT NOT NULL,
+    aantal INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (manager, datum)
+  );
+
+  CREATE TABLE IF NOT EXISTS manager_cooldown (
+    manager TEXT PRIMARY KEY,
+    tot TEXT NOT NULL,
+    reden TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -161,6 +189,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   reducedMotion: false,
   showMascot: true,
   voiceSpeed: 1.0,
+  voiceId: null,
   pauseMs: 1200,
   wakeWordEnabled: false,
   ttsEnabled: true,
@@ -194,6 +223,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
       enabled: true,
     },
   ],
+  managerInstelling: { enabled: false, dagMaximum: 10 },
 };
 
 function nowIso(): string {
@@ -399,10 +429,121 @@ export function getSettings(): LolaSettings {
 }
 
 export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
-  const merged = { ...getSettings(), ...partial };
+  const huidig = getSettings();
+  const merged: LolaSettings = { ...huidig, ...partial };
+  if (partial.managerInstelling) {
+    const bestaand = huidig.managerInstelling ?? { enabled: false, dagMaximum: 10 };
+    merged.managerInstelling = {
+      enabled: partial.managerInstelling.enabled ?? bestaand.enabled,
+      dagMaximum: normaliseerMaximum(partial.managerInstelling.dagMaximum ?? bestaand.dagMaximum),
+    };
+  }
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(merged));
   appendAudit('settings_update', 'gebruiker', 'OK', `Instellingen bijgewerkt: ${Object.keys(partial).join(', ')}`);
   return merged;
+}
+
+function normaliseerMaximum(gegeven: number | undefined): number {
+  if (typeof gegeven !== 'number' || !Number.isFinite(gegeven) || gegeven < 1) return 10;
+  return Math.min(10_000, Math.trunc(gegeven));
+}
+
+export function getManagerInstellingen(): ManagerInstellingen {
+  const instelling = getSettings().managerInstelling ?? { enabled: false, dagMaximum: 10 };
+  return {
+    claude: {
+      enabled: Boolean(instelling.enabled),
+      dagMaximum: normaliseerMaximum(instelling.dagMaximum),
+    },
+  };
+}
+
+export function saveManagerInstellingen(partial: Partial<ManagerInstelling>): ManagerInstelling {
+  const bestaand = getManagerInstellingen().claude;
+  const volgende: ManagerInstelling = {
+    enabled: partial.enabled ?? bestaand.enabled,
+    dagMaximum: normaliseerMaximum(partial.dagMaximum ?? bestaand.dagMaximum),
+  };
+  saveSettings({ managerInstelling: volgende });
+  return volgende;
+}
+
+export function managerGebruik(manager: string): number {
+  const rij = db
+    .prepare('SELECT aantal FROM manager_verbruik WHERE manager = ? AND datum = ?')
+    .get(manager, new Date().toISOString().slice(0, 10)) as { aantal: number } | undefined;
+  return Number(rij?.aantal ?? 0);
+}
+
+export function managerCooldownTot(manager: string, nu: Date = new Date()): string | null {
+  const rij = db
+    .prepare('SELECT tot FROM manager_cooldown WHERE manager = ? AND tot > ?')
+    .get(manager, nu.toISOString()) as { tot: string } | undefined;
+  return rij?.tot ?? null;
+}
+
+export function setManagerCooldownTot(manager: string, tot: string, reden: string): void {
+  db.prepare(
+    'INSERT OR REPLACE INTO manager_cooldown (manager, tot, reden, updated_at) VALUES (?, ?, ?, ?)'
+  ).run(manager, tot, reden, new Date().toISOString());
+}
+
+export function reserveManager(
+  manager: string,
+  maximum: number,
+): { ok: boolean; gebruikt: number; maximum: number; cooldownTot: string | null } {
+  const nu = new Date().toISOString();
+  const vandaag = nu.slice(0, 10);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const cooldown = db
+      .prepare('SELECT tot FROM manager_cooldown WHERE manager = ? AND tot > ?')
+      .get(manager, nu) as { tot: string } | undefined;
+    if (cooldown) {
+      db.exec('COMMIT');
+      return { ok: false, gebruikt: managerGebruik(manager), maximum, cooldownTot: cooldown.tot };
+    }
+
+    const bestaand = db
+      .prepare('SELECT aantal FROM manager_verbruik WHERE manager = ? AND datum = ?')
+      .get(manager, vandaag) as { aantal: number } | undefined;
+    const gebruikt = Number(bestaand?.aantal ?? 0);
+    if (gebruikt >= maximum) {
+      db.exec('COMMIT');
+      return { ok: false, gebruikt, maximum, cooldownTot: null };
+    }
+
+    if (bestaand) {
+      db.prepare('UPDATE manager_verbruik SET aantal = ?, updated_at = ? WHERE manager = ? AND datum = ?')
+        .run(gebruikt + 1, nu, manager, vandaag);
+    } else {
+      db.prepare('INSERT INTO manager_verbruik (manager, datum, aantal, updated_at) VALUES (?, ?, 1, ?)')
+        .run(manager, vandaag, nu);
+    }
+    db.exec('COMMIT');
+    return { ok: true, gebruikt: gebruikt + 1, maximum, cooldownTot: null };
+  } catch (fout) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      throw fout;
+    }
+    throw fout;
+  }
+}
+
+export function logManagerCall(
+  seat: number,
+  manager: string,
+  isInvaller: boolean,
+  actionType: 'plan' | 'controle',
+  status: string,
+  latencyMs: number,
+  errorMsg: string | null,
+): void {
+  db.prepare(
+    'INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(seat, manager, isInvaller ? 1 : 0, actionType, status, latencyMs, errorMsg, new Date().toISOString());
 }
 
 export function getSessions(search?: string): SessionSummary[] {
@@ -510,6 +651,122 @@ export function getProviders(): ProviderUsage[] {
   }));
 }
 
+export type RondeBron = 'handmatig' | 'achtergrond';
+export type RondeUitkomst = 'ok' | 'afgebroken' | 'fout';
+
+/** Legt vast dat er echt een ronde begint. Eén rij per ronde, niet per score. */
+export function beginCitrepRonde(nu = new Date(), bron: RondeBron = 'handmatig'): number {
+  const result = db
+    .prepare("INSERT INTO citrep_rounds (dag, bron, gestart, uitkomst) VALUES (?, ?, ?, 'bezig')")
+    .run(lokaleDag(nu), bron, nu.toISOString());
+  return Number(result.lastInsertRowid);
+}
+
+export function eindigCitrepRonde(id: number, uitkomst: RondeUitkomst, nu = new Date()): void {
+  db.prepare('UPDATE citrep_rounds SET afgerond = ?, uitkomst = ? WHERE id = ?').run(nu.toISOString(), uitkomst, id);
+}
+
+/** Aantal echte ronde-uitvoeringen op de plaatselijke dag van `nu`. */
+export function aantalRondesVandaag(nu = new Date()): number {
+  const rij = db.prepare('SELECT COUNT(*) as c FROM citrep_rounds WHERE dag = ?').get(lokaleDag(nu)) as { c: number };
+  return rij.c;
+}
+
+export function laatsteGebruikersvraag(): Date | null {
+  const rij = db.prepare("SELECT MAX(created_at) as ts FROM messages WHERE role = 'user'").get() as
+    | { ts: string | null }
+    | undefined;
+  if (!rij?.ts) return null;
+  const datum = new Date(rij.ts);
+  return Number.isNaN(datum.getTime()) ? null : datum;
+}
+
+export function getRondeStand(nu: Date): RondeStand {
+  const families = new Set(
+    getProviders()
+      .filter((p) => p.status === 'beschikbaar')
+      .map((p) => p.family)
+  );
+  return {
+    schakelaar: getSettings().citrepBackground,
+    dag: lokaleDag(nu),
+    rondesVandaag: aantalRondesVandaag(nu),
+    laatsteVraag: laatsteGebruikersvraag(),
+    bruikbareFamilies: families.size,
+    noodstop: isKillSwitchActive(),
+    rondeBezig: false,
+  };
+}
+
+type ScoreRij = {
+  candidate_model: string;
+  judge_model: string;
+  judge_family: string;
+  score: number;
+};
+
+/**
+ * Jury-controle: gemiddelde, spreiding en voorkeur per beoordelaar.
+ * Het adviesgewicht (0,5 bij opvallend gedrag, anders 1,0) telt mee in de score.
+ */
+function berekenJuryControl(scores: ScoreRij[]): JuryEvaluator[] {
+  const judgesMap = new Map<string, ScoreRij[]>();
+  for (const s of scores) {
+    const list = judgesMap.get(s.judge_model) || [];
+    list.push(s);
+    judgesMap.set(s.judge_model, list);
+  }
+
+  const juryControl: JuryEvaluator[] = [];
+  for (const [judgeModel, list] of judgesMap.entries()) {
+    const vals = list.map((x) => x.score);
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const variance = vals.reduce((a, b) => a + (b - avg) ** 2, 0) / vals.length;
+    const spread = Math.sqrt(variance);
+    const warnings: string[] = [];
+    let weight = 1.0;
+
+    if (spread < 0.25 && list.length >= 4) {
+      warnings.push('Geeft bijna altijd dezelfde score (lage spreiding)');
+      weight = Math.min(weight, 0.5);
+    }
+    if (avg > 4.65 && list.length >= 4) {
+      warnings.push('Lijkt structureel te mild bij beoordelen');
+      weight = Math.min(weight, 0.5);
+    }
+
+    // Voorkeur voor één kandidaat: meer dan 1 punt hoger dan andere juryleden.
+    const perCand = new Map<string, number[]>();
+    for (const s of list) {
+      const arr = perCand.get(s.candidate_model) || [];
+      arr.push(s.score);
+      perCand.set(s.candidate_model, arr);
+    }
+    for (const [cand, cScores] of perCand.entries()) {
+      const jAvg = cScores.reduce((a, b) => a + b, 0) / cScores.length;
+      const otherScores = scores.filter((s) => s.candidate_model === cand && s.judge_model !== judgeModel).map((s) => s.score);
+      if (otherScores.length >= 2) {
+        const oAvg = otherScores.reduce((a, b) => a + b, 0) / otherScores.length;
+        if (jAvg - oAvg > 1.0) {
+          warnings.push(`Lijkt opvallend mild voor ${cand.split(':')[0]} (+${(jAvg - oAvg).toFixed(1)} pt)`);
+          weight = Math.min(weight, 0.5);
+        }
+      }
+    }
+
+    juryControl.push({
+      judgeModel,
+      judgeFamily: list[0]?.judge_family || 'onbekend',
+      judgements: list.length,
+      averageScore: Number(avg.toFixed(2)),
+      spread: Number(spread.toFixed(2)),
+      weight,
+      warnings,
+    });
+  }
+  return juryControl;
+}
+
 export function getCitrepData(): CitrepResponse {
   const providers = getProviders();
   const scores = db.prepare('SELECT * FROM scores ORDER BY created_at DESC').all() as Array<{
@@ -544,6 +801,10 @@ export function getCitrepData(): CitrepResponse {
   const weights = { jury: 60, facts: 25, thumbs: 15 };
   const fourteenDaysAgo = Date.now() - 14 * 86400_000;
 
+  // Eerst het adviesgewicht per jurylid bepalen; dat gewicht telt daarna echt mee in de score.
+  const juryControl = berekenJuryControl(scores);
+  const juryWeights = new Map(juryControl.map((j) => [j.judgeModel, j.weight]));
+
   // Build candidate stats
   const candidates: CitrepCandidate[] = providers.map((p) => {
     const modelScores = scores.filter((s) => s.candidate_model === p.model).slice(0, 30);
@@ -560,7 +821,8 @@ export function getCitrepData(): CitrepResponse {
     for (const s of modelScores) {
       const ageMs = new Date(s.created_at).getTime();
       const recencyWeight = ageMs < fourteenDaysAgo ? 0.5 : 1.0;
-      const w = recencyWeight * (s.jury_weight || 1.0);
+      const adviesWeight = juryWeights.get(s.judge_model) ?? 1.0;
+      const w = recencyWeight * (s.jury_weight || 1.0) * adviesWeight;
       juryWeightedSum += s.score * w;
       juryWeightTotal += w;
       factsSum += s.hard_facts_score;
@@ -647,62 +909,6 @@ export function getCitrepData(): CitrepResponse {
     return b.totalScore - a.totalScore;
   });
 
-  // Build Jury Control (fairness check: average, spread, calibration, bias > 1.5 difference warning)
-  const judgesMap = new Map<string, typeof scores>();
-  for (const s of scores) {
-    const list = judgesMap.get(s.judge_model) || [];
-    list.push(s);
-    judgesMap.set(s.judge_model, list);
-  }
-
-  const juryControl: JuryEvaluator[] = [];
-  for (const [judgeModel, list] of judgesMap.entries()) {
-    const vals = list.map((x) => x.score);
-    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    const variance = vals.reduce((a, b) => a + (b - avg) ** 2, 0) / vals.length;
-    const spread = Math.sqrt(variance);
-    const warnings: string[] = [];
-    let weight = 1.0;
-
-    if (spread < 0.25 && list.length >= 4) {
-      warnings.push('Geeft bijna altijd dezelfde score (lage spreiding)');
-      weight = Math.min(weight, 0.5);
-    }
-    if (avg > 4.65 && list.length >= 4) {
-      warnings.push('Lijkt structureel te mild bij beoordelen');
-      weight = Math.min(weight, 0.5);
-    }
-
-    // Check candidate-specific preference (> 1.0 difference vs other judges for demo clarity, or > 1.5 strict)
-    const perCand = new Map<string, number[]>();
-    for (const s of list) {
-      const arr = perCand.get(s.candidate_model) || [];
-      arr.push(s.score);
-      perCand.set(s.candidate_model, arr);
-    }
-    for (const [cand, cScores] of perCand.entries()) {
-      const jAvg = cScores.reduce((a, b) => a + b, 0) / cScores.length;
-      const otherScores = scores.filter((s) => s.candidate_model === cand && s.judge_model !== judgeModel).map((s) => s.score);
-      if (otherScores.length >= 2) {
-        const oAvg = otherScores.reduce((a, b) => a + b, 0) / otherScores.length;
-        if (jAvg - oAvg > 1.0) {
-          warnings.push(`Lijkt opvallend mild voor ${cand.split(':')[0]} (+${(jAvg - oAvg).toFixed(1)} pt)`);
-          weight = Math.min(weight, 0.5);
-        }
-      }
-    }
-
-    juryControl.push({
-      judgeModel,
-      judgeFamily: list[0]?.judge_family || 'onbekend',
-      judgements: list.length,
-      averageScore: Number(avg.toFixed(2)),
-      spread: Number(spread.toFixed(2)),
-      weight,
-      warnings,
-    });
-  }
-
   const lastRoundRow = db.prepare("SELECT value FROM settings WHERE key = 'last_citrep_round'").get() as { value: string } | undefined;
   const settings = getSettings();
 
@@ -719,7 +925,7 @@ export function getCitrepData(): CitrepResponse {
         summary: `${providers.filter((p) => hasKey(p.env_key)).length} van ${providers.length} AI's hebben een sleutel; ${providers.filter((p) => p.status === 'beschikbaar').length} nu beschikbaar.`,
         highlights: [
           `${scores.length} echte oordelen in het scorebord.`,
-          'Claude en Antigravity zijn nog niet gekoppeld; gratis AI\'s bezetten beide stoelen.',
+          'Claude is gekoppeld als manager voor plan en controle, standaard uit; Antigravity is nog niet gebouwd.',
         ],
       },
     ],
@@ -727,32 +933,56 @@ export function getCitrepData(): CitrepResponse {
 }
 
 /**
- * De twee stoelen. Claude en Antigravity zijn nog niet gekoppeld, dus vullen de twee
- * beste beschikbare gratis AI's de stoelen, liefst uit verschillende families.
+ * De twee stoelen. Claude doet plan en controle zolang hij aan staat en nog binnen
+ * haar daglimiet zit; anders vullen de twee beste gratis AI's de stoelen, uit
+ * verschillende families.
  */
 export function getManagerSeats(): ManagerSeatStatus[] {
-  const callsRows = db.prepare(
-    'SELECT seat, COUNT(*) as c FROM manager_calls WHERE created_at LIKE ? GROUP BY seat'
-  ).all(`${nowIso().slice(0, 10)}%`) as Array<{ seat: number; c: number }>;
-  const callsMap = new Map(callsRows.map((r) => [r.seat, r.c]));
+  const instelling = getManagerInstellingen().claude;
+  const maximum = normaliseerMaximum(instelling.dagMaximum);
+  const gebruik = managerGebruik('claude');
+  const cooldown = managerCooldownTot('claude');
+  const toegestaan = instelling.enabled && !cooldown && gebruik < maximum;
 
   const free = getCitrepData().candidates.filter((c) => c.status === 'beschikbaar');
-  const first = free[0];
-  const second = free.find((c) => c.family !== first?.family) || first;
+  const eerste = free[0];
+  const tweede = free.find((c) => c.family !== eerste?.family) || eerste;
+  const modelOf = (stand?: CitrepCandidate): string => stand?.model ?? 'niemand';
 
-  const seat = (nr: 1 | 2, primaryName: string, role: string, stand?: CitrepCandidate): ManagerSeatStatus => ({
-    seat: nr,
-    role,
-    primaryName,
-    activeName: stand?.model || 'niemand',
-    isInvaller: true,
-    invallerReason: stand
-      ? `${primaryName} is nog niet gekoppeld. ${stand.model} valt in${stand.totalScore === null ? ' (nog geen score)' : ` (score ${stand.totalScore})`}.`
-      : `${primaryName} is nog niet gekoppeld en er is geen gratis AI beschikbaar.`,
-    callsToday: callsMap.get(nr) || 0,
-  });
+  const reden = (): string => {
+    if (!instelling.enabled) return 'Claude staat uit; de beste gratis AI valt in.';
+    if (cooldown) return `Claude staat op pauze tot ${cooldown}; de beste gratis AI valt in.`;
+    return `Claude heeft vandaag ${gebruik} van ${maximum} gebruikt; de beste gratis AI valt in.`;
+  };
 
-  return [seat(1, 'Claude', 'Plan', first), seat(2, 'Antigravity', 'Controle', second)];
+  return [
+    {
+      seat: 1,
+      role: 'Plan',
+      primaryName: 'Claude',
+      activeName: toegestaan ? 'claude' : modelOf(eerste),
+      isInvaller: !toegestaan,
+      invallerReason: toegestaan ? undefined : reden(),
+      callsToday: gebruik,
+      verbruikToday: gebruik,
+      dagMaximum: maximum,
+      cooldownTot: cooldown,
+    },
+    {
+      seat: 2,
+      role: 'Controle',
+      primaryName: 'Antigravity',
+      activeName: toegestaan ? 'claude' : modelOf(tweede),
+      isInvaller: !toegestaan,
+      invallerReason: toegestaan
+        ? 'Antigravity is nog niet gekoppeld; Claude doet de controle.'
+        : reden(),
+      callsToday: gebruik,
+      verbruikToday: gebruik,
+      dagMaximum: maximum,
+      cooldownTot: cooldown,
+    },
+  ];
 }
 
 export function getApprovals(): ApprovalRecord[] {
