@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Palette,
   Volume2,
@@ -25,6 +25,7 @@ import type {
   ProviderUsage,
 } from '../types';
 import { LOLA_THEMES } from '../themes/themes';
+import type { NederlandseStem } from '../stemmen';
 import { AgentsCitrepView } from './AgentsCitrepView';
 
 export type SettingsTab =
@@ -69,6 +70,11 @@ interface SettingsViewProps {
   auditLogs: AuditEntry[];
   onTriggerNoodstop: () => Promise<void>;
   onTestSpeak: () => void;
+  stemmen: NederlandseStem[];
+  gekozenStemId: string | null;
+  stemMelding: string | null;
+  onKiesStem: (id: string) => Promise<void> | void;
+  onLuisterStem: (id: string) => void;
 }
 
 const SETTINGS_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
@@ -107,6 +113,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   auditLogs,
   onTriggerNoodstop,
   onTestSpeak,
+  stemmen,
+  gekozenStemId,
+  stemMelding,
+  onKiesStem,
+  onLuisterStem,
 }) => {
   const [memCategory, setMemCategory] = useState('Voorkeur');
   const [memText, setMemText] = useState('');
@@ -119,6 +130,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newEnvKey, setNewEnvKey] = useState('OPENROUTER_API_KEY');
   const [newLimit, setNewLimit] = useState(200);
   const [addError, setAddError] = useState<string | null>(null);
+
+  const claudeInstelling = settings.managerInstelling ?? { enabled: false, dagMaximum: 10 };
+  const [dagMaximum, setDagMaximum] = useState(claudeInstelling.dagMaximum);
+
+  useEffect(() => {
+    setDagMaximum(claudeInstelling.dagMaximum);
+  }, [claudeInstelling.dagMaximum]);
+
+  const zetClaude = (deel: Partial<typeof claudeInstelling>) =>
+    onUpdateSettings({ managerInstelling: { ...claudeInstelling, ...deel } });
 
   const styleThemes = LOLA_THEMES.filter((t) => t.group === 'style');
   const colorThemes = LOLA_THEMES.filter((t) => t.group === 'color');
@@ -382,6 +403,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </label>
 
+              <div className="pt-2 space-y-2 border-t" style={{ borderColor: 'var(--lola-border)' }}>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <div className="text-sm font-semibold">Nederlandse stemmen</div>
+                    <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                      Kies de stem waarmee Lola voorleest. Je keuze blijft bewaard.
+                    </div>
+                  </div>
+                  <span className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                    {stemmen.length} stem{stemmen.length === 1 ? '' : 'men'} gevonden
+                  </span>
+                </div>
+
+                {stemMelding && (
+                  <p className="text-xs" style={{ color: '#F97316' }}>
+                    {stemMelding}
+                  </p>
+                )}
+
+                {stemmen.length > 0 && (
+                  <ul className="space-y-2">
+                    {stemmen.map((stem) => {
+                      const gekozen = gekozenStemId === stem.id;
+                      return (
+                        <li
+                          key={stem.id}
+                          className="flex items-center justify-between gap-3 flex-wrap p-3 rounded-xl border"
+                          style={{
+                            borderColor: gekozen ? 'var(--lola-accent)' : 'var(--lola-border)',
+                            backgroundColor: 'var(--lola-bg)',
+                          }}
+                        >
+                          <label className="flex items-center gap-3 min-w-0 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="lola-stem"
+                              checked={gekozen}
+                              onChange={() => onKiesStem(stem.id)}
+                              className="w-4 h-4 accent-[var(--lola-accent)]"
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-sm font-medium truncate">{stem.naam}</span>
+                              <span className="block text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                                {stem.streek} · {stem.geslacht} · {stem.geluid}
+                              </span>
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => onLuisterStem(stem.id)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer shrink-0"
+                            style={{
+                              borderColor: 'var(--lola-border)',
+                              color: 'var(--lola-accent)',
+                            }}
+                          >
+                            Luister
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
               <div className="pt-2 flex items-center justify-between flex-wrap gap-3">
                 <span className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
                   Sneltoetsen: Spatie = Praten · Esc = Stop · Ctrl+K = Sessies · Ctrl+, = Instellingen
@@ -561,7 +647,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div>
               <h2 className="font-display text-xl font-bold">Manager-stoelen & invallers</h2>
               <p className="text-sm mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
-                Stoel 1 maakt het plan, stoel 2 kijkt het werk na. Claude en Antigravity zijn nog niet gekoppeld: tot dan vallen de twee beste gratis AI's in.
+                Claude doet het plan en, omdat Antigravity nog niet gebouwd is, de controle. Hij staat standaard uit. Bij een uitval of limiet neemt de beste gratis AI dezelfde vraag over; het scherm noemt wie echt antwoordde.
+              </p>
+            </div>
+
+            <div className="rounded-2xl p-5 border space-y-3" style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="font-display text-lg font-bold">Claude · plan en controle</div>
+                  <p className="text-xs mt-1" style={{ color: 'var(--lola-text-muted)' }}>
+                    Standaard uit. Alleen plan en controle; het schrijfwerk doet nooit Claude. 90 seconden per vraag.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 text-sm whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={claudeInstelling.enabled}
+                    onChange={(e) => zetClaude({ enabled: e.target.checked })}
+                    className="w-4 h-4 accent-[var(--lola-accent)]"
+                  />
+                  Aan
+                </label>
+              </div>
+
+              <div className="flex items-center gap-3 text-sm">
+                <label htmlFor="claude-dagmaximum">Dagmaximum</label>
+                <input
+                  id="claude-dagmaximum"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={Number.isFinite(dagMaximum) ? dagMaximum : ''}
+                  onChange={(e) => setDagMaximum(Number(e.target.value))}
+                  onBlur={() => {
+                    if (Number.isFinite(dagMaximum) && dagMaximum >= 1) zetClaude({ dagMaximum });
+                    else setDagMaximum(claudeInstelling.dagMaximum);
+                  }}
+                  className="w-24 rounded-lg border px-2 py-1"
+                  style={{ backgroundColor: 'var(--lola-bg)', borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
+                />
+                <span>aanroepen per dag</span>
+              </div>
+
+              <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                Vandaag: {managers[0]?.verbruikToday ?? 0} van {claudeInstelling.dagMaximum} aanroepen
+                {managers[0]?.cooldownTot ? ` · pauze tot ${managers[0].cooldownTot}` : ' · geen pauze'}
+              </div>
+              <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                Limiet herkend? Pauze tot de genoemde tijd, anders 1 uur. De teller blijft staan na een herstart; twee tabbladen tellen samen.
               </p>
             </div>
 
@@ -597,9 +730,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
 
                   <div className="text-xs font-mono-tabular" style={{ color: 'var(--lola-text-muted)' }}>
-                    Vandaag: {m.callsToday} aanroepen
+                    Vandaag: {m.verbruikToday ?? m.callsToday} van {m.dagMaximum ?? claudeInstelling.dagMaximum} aanroepen
                   </div>
-
+                  {m.seat === 2 && (
+                    <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                      Antigravity is nog niet gebouwd; Claude doet de controle zolang hij aan staat.
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

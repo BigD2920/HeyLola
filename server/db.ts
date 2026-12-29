@@ -9,6 +9,8 @@ import type {
   CitrepResponse,
   JuryEvaluator,
   LolaSettings,
+  ManagerInstelling,
+  ManagerInstellingen,
   ManagerSeatStatus,
   MemoryItem,
   ProviderUsage,
@@ -141,6 +143,21 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS manager_verbruik (
+    manager TEXT NOT NULL,
+    datum TEXT NOT NULL,
+    aantal INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (manager, datum)
+  );
+
+  CREATE TABLE IF NOT EXISTS manager_cooldown (
+    manager TEXT PRIMARY KEY,
+    tot TEXT NOT NULL,
+    reden TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -161,6 +178,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   reducedMotion: false,
   showMascot: true,
   voiceSpeed: 1.0,
+  voiceId: null,
   pauseMs: 1200,
   wakeWordEnabled: false,
   ttsEnabled: true,
@@ -194,6 +212,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
       enabled: true,
     },
   ],
+  managerInstelling: { enabled: false, dagMaximum: 10 },
 };
 
 function nowIso(): string {
@@ -399,10 +418,121 @@ export function getSettings(): LolaSettings {
 }
 
 export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
-  const merged = { ...getSettings(), ...partial };
+  const huidig = getSettings();
+  const merged: LolaSettings = { ...huidig, ...partial };
+  if (partial.managerInstelling) {
+    const bestaand = huidig.managerInstelling ?? { enabled: false, dagMaximum: 10 };
+    merged.managerInstelling = {
+      enabled: partial.managerInstelling.enabled ?? bestaand.enabled,
+      dagMaximum: normaliseerMaximum(partial.managerInstelling.dagMaximum ?? bestaand.dagMaximum),
+    };
+  }
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(merged));
   appendAudit('settings_update', 'gebruiker', 'OK', `Instellingen bijgewerkt: ${Object.keys(partial).join(', ')}`);
   return merged;
+}
+
+function normaliseerMaximum(gegeven: number | undefined): number {
+  if (typeof gegeven !== 'number' || !Number.isFinite(gegeven) || gegeven < 1) return 10;
+  return Math.min(10_000, Math.trunc(gegeven));
+}
+
+export function getManagerInstellingen(): ManagerInstellingen {
+  const instelling = getSettings().managerInstelling ?? { enabled: false, dagMaximum: 10 };
+  return {
+    claude: {
+      enabled: Boolean(instelling.enabled),
+      dagMaximum: normaliseerMaximum(instelling.dagMaximum),
+    },
+  };
+}
+
+export function saveManagerInstellingen(partial: Partial<ManagerInstelling>): ManagerInstelling {
+  const bestaand = getManagerInstellingen().claude;
+  const volgende: ManagerInstelling = {
+    enabled: partial.enabled ?? bestaand.enabled,
+    dagMaximum: normaliseerMaximum(partial.dagMaximum ?? bestaand.dagMaximum),
+  };
+  saveSettings({ managerInstelling: volgende });
+  return volgende;
+}
+
+export function managerGebruik(manager: string): number {
+  const rij = db
+    .prepare('SELECT aantal FROM manager_verbruik WHERE manager = ? AND datum = ?')
+    .get(manager, new Date().toISOString().slice(0, 10)) as { aantal: number } | undefined;
+  return Number(rij?.aantal ?? 0);
+}
+
+export function managerCooldownTot(manager: string): string | null {
+  const rij = db
+    .prepare('SELECT tot FROM manager_cooldown WHERE manager = ? AND tot > ?')
+    .get(manager, new Date().toISOString()) as { tot: string } | undefined;
+  return rij?.tot ?? null;
+}
+
+export function setManagerCooldownTot(manager: string, tot: string, reden: string): void {
+  db.prepare(
+    'INSERT OR REPLACE INTO manager_cooldown (manager, tot, reden, updated_at) VALUES (?, ?, ?, ?)'
+  ).run(manager, tot, reden, new Date().toISOString());
+}
+
+export function reserveManager(
+  manager: string,
+  maximum: number,
+): { ok: boolean; gebruikt: number; maximum: number; cooldownTot: string | null } {
+  const nu = new Date().toISOString();
+  const vandaag = nu.slice(0, 10);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const cooldown = db
+      .prepare('SELECT tot FROM manager_cooldown WHERE manager = ? AND tot > ?')
+      .get(manager, nu) as { tot: string } | undefined;
+    if (cooldown) {
+      db.exec('COMMIT');
+      return { ok: false, gebruikt: managerGebruik(manager), maximum, cooldownTot: cooldown.tot };
+    }
+
+    const bestaand = db
+      .prepare('SELECT aantal FROM manager_verbruik WHERE manager = ? AND datum = ?')
+      .get(manager, vandaag) as { aantal: number } | undefined;
+    const gebruikt = Number(bestaand?.aantal ?? 0);
+    if (gebruikt >= maximum) {
+      db.exec('COMMIT');
+      return { ok: false, gebruikt, maximum, cooldownTot: null };
+    }
+
+    if (bestaand) {
+      db.prepare('UPDATE manager_verbruik SET aantal = ?, updated_at = ? WHERE manager = ? AND datum = ?')
+        .run(gebruikt + 1, nu, manager, vandaag);
+    } else {
+      db.prepare('INSERT INTO manager_verbruik (manager, datum, aantal, updated_at) VALUES (?, ?, 1, ?)')
+        .run(manager, vandaag, nu);
+    }
+    db.exec('COMMIT');
+    return { ok: true, gebruikt: gebruikt + 1, maximum, cooldownTot: null };
+  } catch (fout) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      throw fout;
+    }
+    throw fout;
+  }
+}
+
+export function logManagerCall(
+  seat: number,
+  manager: string,
+  isInvaller: boolean,
+  actionType: 'plan' | 'controle',
+  status: string,
+  latencyMs: number,
+  errorMsg: string | null,
+): void {
+  db.prepare(
+    'INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(seat, manager, isInvaller ? 1 : 0, actionType, status, latencyMs, errorMsg, new Date().toISOString());
 }
 
 export function getSessions(search?: string): SessionSummary[] {
@@ -719,7 +849,7 @@ export function getCitrepData(): CitrepResponse {
         summary: `${providers.filter((p) => hasKey(p.env_key)).length} van ${providers.length} AI's hebben een sleutel; ${providers.filter((p) => p.status === 'beschikbaar').length} nu beschikbaar.`,
         highlights: [
           `${scores.length} echte oordelen in het scorebord.`,
-          'Claude en Antigravity zijn nog niet gekoppeld; gratis AI\'s bezetten beide stoelen.',
+          'Claude is gekoppeld als manager voor plan en controle, standaard uit; Antigravity is nog niet gebouwd.',
         ],
       },
     ],
@@ -727,32 +857,56 @@ export function getCitrepData(): CitrepResponse {
 }
 
 /**
- * De twee stoelen. Claude en Antigravity zijn nog niet gekoppeld, dus vullen de twee
- * beste beschikbare gratis AI's de stoelen, liefst uit verschillende families.
+ * De twee stoelen. Claude doet plan en controle zolang hij aan staat en nog binnen
+ * haar daglimiet zit; anders vullen de twee beste gratis AI's de stoelen, uit
+ * verschillende families.
  */
 export function getManagerSeats(): ManagerSeatStatus[] {
-  const callsRows = db.prepare(
-    'SELECT seat, COUNT(*) as c FROM manager_calls WHERE created_at LIKE ? GROUP BY seat'
-  ).all(`${nowIso().slice(0, 10)}%`) as Array<{ seat: number; c: number }>;
-  const callsMap = new Map(callsRows.map((r) => [r.seat, r.c]));
+  const instelling = getManagerInstellingen().claude;
+  const maximum = normaliseerMaximum(instelling.dagMaximum);
+  const gebruik = managerGebruik('claude');
+  const cooldown = managerCooldownTot('claude');
+  const toegestaan = instelling.enabled && !cooldown && gebruik < maximum;
 
   const free = getCitrepData().candidates.filter((c) => c.status === 'beschikbaar');
-  const first = free[0];
-  const second = free.find((c) => c.family !== first?.family) || first;
+  const eerste = free[0];
+  const tweede = free.find((c) => c.family !== eerste?.family) || eerste;
+  const modelOf = (stand?: CitrepCandidate): string => stand?.model ?? 'niemand';
 
-  const seat = (nr: 1 | 2, primaryName: string, role: string, stand?: CitrepCandidate): ManagerSeatStatus => ({
-    seat: nr,
-    role,
-    primaryName,
-    activeName: stand?.model || 'niemand',
-    isInvaller: true,
-    invallerReason: stand
-      ? `${primaryName} is nog niet gekoppeld. ${stand.model} valt in${stand.totalScore === null ? ' (nog geen score)' : ` (score ${stand.totalScore})`}.`
-      : `${primaryName} is nog niet gekoppeld en er is geen gratis AI beschikbaar.`,
-    callsToday: callsMap.get(nr) || 0,
-  });
+  const reden = (): string => {
+    if (!instelling.enabled) return 'Claude staat uit; de beste gratis AI valt in.';
+    if (cooldown) return `Claude staat op pauze tot ${cooldown}; de beste gratis AI valt in.`;
+    return `Claude heeft vandaag ${gebruik} van ${maximum} gebruikt; de beste gratis AI valt in.`;
+  };
 
-  return [seat(1, 'Claude', 'Plan', first), seat(2, 'Antigravity', 'Controle', second)];
+  return [
+    {
+      seat: 1,
+      role: 'Plan',
+      primaryName: 'Claude',
+      activeName: toegestaan ? 'claude' : modelOf(eerste),
+      isInvaller: !toegestaan,
+      invallerReason: toegestaan ? undefined : reden(),
+      callsToday: gebruik,
+      verbruikToday: gebruik,
+      dagMaximum: maximum,
+      cooldownTot: cooldown,
+    },
+    {
+      seat: 2,
+      role: 'Controle',
+      primaryName: 'Antigravity',
+      activeName: toegestaan ? 'claude' : modelOf(tweede),
+      isInvaller: !toegestaan,
+      invallerReason: toegestaan
+        ? 'Antigravity is nog niet gekoppeld; Claude doet de controle.'
+        : reden(),
+      callsToday: gebruik,
+      verbruikToday: gebruik,
+      dagMaximum: maximum,
+      cooldownTot: cooldown,
+    },
+  ];
 }
 
 export function getApprovals(): ApprovalRecord[] {
