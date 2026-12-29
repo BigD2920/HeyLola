@@ -767,11 +767,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <label className="flex items-center justify-between gap-4 text-sm cursor-pointer pt-3 border-t" style={{ borderColor: 'var(--lola-border)' }}>
-              <span>Achtergrondrondjes (nog niet gebouwd)</span>
+              <span>
+                Achtergrondrondjes
+                <span className="block text-xs mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
+                  Maximaal 3 rondes per dag tussen 07:00 en 23:00, niet binnen 5 minuten na je vraag en nooit bij de noodstop.
+                </span>
+              </span>
               <input
                 type="checkbox"
-                checked={false}
-                disabled
+                checked={settings.citrepBackground}
+                onChange={(e) => void onUpdateSettings({ citrepBackground: e.target.checked })}
                 className="w-4 h-4 accent-[var(--lola-accent)]"
               />
             </label>

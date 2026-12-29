@@ -1,5 +1,14 @@
 import type { ChatMessage, RouteType, TaskRecord, WorkflowStep } from '../src/types.ts';
-import { appendAudit, db, getManagerSeats, getMemories, isKillSwitchActive } from './db.ts';
+import {
+  appendAudit,
+  beginCitrepRonde,
+  db,
+  eindigCitrepRonde,
+  getManagerSeats,
+  getMemories,
+  isKillSwitchActive,
+} from './db.ts';
+import type { RondeBron } from './db.ts';
 import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
 import { claudeMetVallback } from './managers.ts';
@@ -586,8 +595,12 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
   };
 }
 
-export async function runCitrepEvaluationRound() {
-  if (isKillSwitchActive()) throw new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
+function noodstopFout(): Error {
+  return new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
+}
+
+export async function runCitrepEvaluationRound(bron: RondeBron = 'handmatig', nu: Date = new Date()) {
+  if (isKillSwitchActive()) throw noodstopFout();
   const pool = usableProviders();
   const pick = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
   if (new Set(pool.map((p) => p.family)).size < 2) {
@@ -603,54 +616,69 @@ export async function runCitrepEvaluationRound() {
   ];
   const chosen = pick(samplePrompts);
 
-  const answer = await askModel(candidate, {
-    input: chosen.q,
-    system: 'Antwoord kort en natuurlijk in het Nederlands (max 3 zinnen).',
-    thinking: 'minimal',
-  });
-  const latencyMs = answer.latencyMs;
-  const answerText = answer.text;
+  const rondeId = beginCitrepRonde(nu, bron);
+  let uitkomst: 'ok' | 'afgebroken' | 'fout' = 'fout';
+  try {
+    const answer = await askModel(candidate, {
+      input: chosen.q,
+      system: 'Antwoord kort en natuurlijk in het Nederlands (max 3 zinnen).',
+      thinking: 'minimal',
+    });
+    if (isKillSwitchActive()) {
+      uitkomst = 'afgebroken';
+      throw noodstopFout();
+    }
+    const latencyMs = answer.latencyMs;
+    const answerText = answer.text;
 
-  const judged = await askModel(judge, {
-    input: `Vraag: ${chosen.q}\nAntwoord van anonieme kandidaat: ${answerText}`,
-    system:
-      'Je bent een blind jurylid. Zet in "score" een eerlijk cijfer van 1.0 tot 5.0 en in "reason" één korte Nederlandse reden. Gebruik de hele schaal.',
-    thinking: 'minimal',
-    json: true,
-  });
-  const parsed = parseJsonObject(judged.text);
-  const score = Number(parsed?.score);
-  if (!parsed || !Number.isFinite(score) || score < 1 || score > 5) {
-    throw new Error(`${judge.model} gaf geen geldig cijfer. Er is niets opgeslagen.`);
+    const judged = await askModel(judge, {
+      input: `Vraag: ${chosen.q}\nAntwoord van anonieme kandidaat: ${answerText}`,
+      system:
+        'Je bent een blind jurylid. Zet in "score" een eerlijk cijfer van 1.0 tot 5.0 en in "reason" één korte Nederlandse reden. Gebruik de hele schaal.',
+      thinking: 'minimal',
+      json: true,
+    });
+    if (isKillSwitchActive()) {
+      uitkomst = 'afgebroken';
+      throw noodstopFout();
+    }
+    const parsed = parseJsonObject(judged.text);
+    const score = Number(parsed?.score);
+    if (!parsed || !Number.isFinite(score) || score < 1 || score > 5) {
+      throw new Error(`${judge.model} gaf geen geldig cijfer. Er is niets opgeslagen.`);
+    }
+    const reason = typeof parsed.reason === 'string' ? parsed.reason : 'Geen reden gegeven.';
+    const hardFacts = latencyMs < 1200 ? 4.6 : latencyMs < 2500 ? 4.2 : 3.6;
+
+    db.prepare(
+      `INSERT INTO scores (candidate_model, judge_model, judge_family, task_type, score, calibration_ok, jury_weight, hard_facts_score, latency_ms, failed, user_thumb, reason, answer_excerpt, created_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1.0, ?, ?, 0, 0, ?, ?, ?)`
+    ).run(
+      candidate.model,
+      judge.model,
+      judge.family,
+      chosen.type,
+      score,
+      hardFacts,
+      latencyMs,
+      reason,
+      answerText.slice(0, 140),
+      nowIso()
+    );
+
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_citrep_round', ?)").run(nowIso());
+    appendAudit('citrep_round', 'citrep', 'OK', `Blinde ronde: ${candidate.model} beoordeeld door ${judge.model} (${score}/5)`);
+    uitkomst = 'ok';
+
+    return {
+      candidate: candidate.model,
+      judge: judge.model,
+      taskType: chosen.type,
+      score,
+      reason,
+      latencyMs,
+    };
+  } finally {
+    eindigCitrepRonde(rondeId, uitkomst);
   }
-  const reason = typeof parsed.reason === 'string' ? parsed.reason : 'Geen reden gegeven.';
-  const hardFacts = latencyMs < 1200 ? 4.6 : latencyMs < 2500 ? 4.2 : 3.6;
-
-  db.prepare(
-    `INSERT INTO scores (candidate_model, judge_model, judge_family, task_type, score, calibration_ok, jury_weight, hard_facts_score, latency_ms, failed, user_thumb, reason, answer_excerpt, created_at)
-     VALUES (?, ?, ?, ?, ?, 1, 1.0, ?, ?, 0, 0, ?, ?, ?)`
-  ).run(
-    candidate.model,
-    judge.model,
-    judge.family,
-    chosen.type,
-    score,
-    hardFacts,
-    latencyMs,
-    reason,
-    answerText.slice(0, 140),
-    nowIso()
-  );
-
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_citrep_round', ?)").run(nowIso());
-  appendAudit('citrep_round', 'citrep', 'OK', `Blinde ronde: ${candidate.model} beoordeeld door ${judge.model} (${score}/5)`);
-
-  return {
-    candidate: candidate.model,
-    judge: judge.model,
-    taskType: chosen.type,
-    score,
-    reason,
-    latencyMs,
-  };
 }

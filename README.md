@@ -22,13 +22,14 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Scherm, 18 thema's, sessies, geheugen | Werkt |
 | Snel antwoord, denktank, groot werk met controle | Gebouwd. Getest met nagebootste AI's, nog niet met echte sleutels |
 | Doorschuiven als een AI uitvalt of aan haar limiet zit | Gebouwd en getest met nagebootste AI's |
-| Scorebord (Citrep) | Alleen echte oordelen, altijd van een andere AI-familie. Rondes start je zelf |
+| Scorebord (Citrep) | Alleen echte oordelen, altijd van een andere AI-familie. Rondes start je zelf of met de schakelaar Achtergrondrondjes (maximaal 3 per dag tussen 07:00 en 23:00; de noodstop houdt ze tegen). Het adviesgewicht uit de jury-controle telt mee: een opvallend jurylid weegt 0,5× |
 | Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. Nederlandse stemmen kiezen met luisterknop; Lola zwijgt bij praten, "Hey Lola" of "stop". De browser kan je stem naar zijn eigen spraakdienst sturen |
 | Goedkeuringen | Keurt alleen de tekst goed. Lola verstuurt, betaalt en verwijdert niets |
 | Claude als manager (plan en controle) | Gebouwd, standaard uit, ingesteld in Instellingen > Managers (schakelaar en dagmaximum 10). Getest met een nagemaakt programma, niet met echte Claude. Antigravity op stoel 2 is nog niet gebouwd; Claude doet de controle zolang hij aan staat |
 | Waakwoord "Hey Lola" | Gebouwd voor een open tabblad, standaard uit. Niet met een echte microfoon getest |
 | Starten met één klik, automatisch opstarten | Gebouwd. Getest op een Windows-machine van GitHub, niet op een gewone pc |
-| Achtergrondrondes, skills | Nog niet. De knoppen staan uit |
+| Achtergrondrondjes | Gebouwd en getest met nagebootste AI's en een nagemaakte klok. Standaard uit |
+| Skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
 

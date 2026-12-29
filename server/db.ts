@@ -18,6 +18,8 @@ import type {
   TaskRecord,
   WorkflowStep,
 } from '../src/types.ts';
+import { lokaleDag } from './rondes.ts';
+import type { RondeStand } from './rondes.ts';
 
 const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
 const DB_PATH = path.join(DATA_DIR, 'lola.db');
@@ -109,6 +111,15 @@ db.exec(`
     reason TEXT NOT NULL,
     answer_excerpt TEXT NOT NULL,
     created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS citrep_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dag TEXT NOT NULL,
+    bron TEXT NOT NULL DEFAULT 'handmatig',
+    gestart TEXT NOT NULL,
+    afgerond TEXT,
+    uitkomst TEXT NOT NULL DEFAULT 'bezig'
   );
 
   CREATE TABLE IF NOT EXISTS approvals (
@@ -640,6 +651,122 @@ export function getProviders(): ProviderUsage[] {
   }));
 }
 
+export type RondeBron = 'handmatig' | 'achtergrond';
+export type RondeUitkomst = 'ok' | 'afgebroken' | 'fout';
+
+/** Legt vast dat er echt een ronde begint. Eén rij per ronde, niet per score. */
+export function beginCitrepRonde(nu = new Date(), bron: RondeBron = 'handmatig'): number {
+  const result = db
+    .prepare("INSERT INTO citrep_rounds (dag, bron, gestart, uitkomst) VALUES (?, ?, ?, 'bezig')")
+    .run(lokaleDag(nu), bron, nu.toISOString());
+  return Number(result.lastInsertRowid);
+}
+
+export function eindigCitrepRonde(id: number, uitkomst: RondeUitkomst, nu = new Date()): void {
+  db.prepare('UPDATE citrep_rounds SET afgerond = ?, uitkomst = ? WHERE id = ?').run(nu.toISOString(), uitkomst, id);
+}
+
+/** Aantal echte ronde-uitvoeringen op de plaatselijke dag van `nu`. */
+export function aantalRondesVandaag(nu = new Date()): number {
+  const rij = db.prepare('SELECT COUNT(*) as c FROM citrep_rounds WHERE dag = ?').get(lokaleDag(nu)) as { c: number };
+  return rij.c;
+}
+
+export function laatsteGebruikersvraag(): Date | null {
+  const rij = db.prepare("SELECT MAX(created_at) as ts FROM messages WHERE role = 'user'").get() as
+    | { ts: string | null }
+    | undefined;
+  if (!rij?.ts) return null;
+  const datum = new Date(rij.ts);
+  return Number.isNaN(datum.getTime()) ? null : datum;
+}
+
+export function getRondeStand(nu: Date): RondeStand {
+  const families = new Set(
+    getProviders()
+      .filter((p) => p.status === 'beschikbaar')
+      .map((p) => p.family)
+  );
+  return {
+    schakelaar: getSettings().citrepBackground,
+    dag: lokaleDag(nu),
+    rondesVandaag: aantalRondesVandaag(nu),
+    laatsteVraag: laatsteGebruikersvraag(),
+    bruikbareFamilies: families.size,
+    noodstop: isKillSwitchActive(),
+    rondeBezig: false,
+  };
+}
+
+type ScoreRij = {
+  candidate_model: string;
+  judge_model: string;
+  judge_family: string;
+  score: number;
+};
+
+/**
+ * Jury-controle: gemiddelde, spreiding en voorkeur per beoordelaar.
+ * Het adviesgewicht (0,5 bij opvallend gedrag, anders 1,0) telt mee in de score.
+ */
+function berekenJuryControl(scores: ScoreRij[]): JuryEvaluator[] {
+  const judgesMap = new Map<string, ScoreRij[]>();
+  for (const s of scores) {
+    const list = judgesMap.get(s.judge_model) || [];
+    list.push(s);
+    judgesMap.set(s.judge_model, list);
+  }
+
+  const juryControl: JuryEvaluator[] = [];
+  for (const [judgeModel, list] of judgesMap.entries()) {
+    const vals = list.map((x) => x.score);
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const variance = vals.reduce((a, b) => a + (b - avg) ** 2, 0) / vals.length;
+    const spread = Math.sqrt(variance);
+    const warnings: string[] = [];
+    let weight = 1.0;
+
+    if (spread < 0.25 && list.length >= 4) {
+      warnings.push('Geeft bijna altijd dezelfde score (lage spreiding)');
+      weight = Math.min(weight, 0.5);
+    }
+    if (avg > 4.65 && list.length >= 4) {
+      warnings.push('Lijkt structureel te mild bij beoordelen');
+      weight = Math.min(weight, 0.5);
+    }
+
+    // Voorkeur voor één kandidaat: meer dan 1 punt hoger dan andere juryleden.
+    const perCand = new Map<string, number[]>();
+    for (const s of list) {
+      const arr = perCand.get(s.candidate_model) || [];
+      arr.push(s.score);
+      perCand.set(s.candidate_model, arr);
+    }
+    for (const [cand, cScores] of perCand.entries()) {
+      const jAvg = cScores.reduce((a, b) => a + b, 0) / cScores.length;
+      const otherScores = scores.filter((s) => s.candidate_model === cand && s.judge_model !== judgeModel).map((s) => s.score);
+      if (otherScores.length >= 2) {
+        const oAvg = otherScores.reduce((a, b) => a + b, 0) / otherScores.length;
+        if (jAvg - oAvg > 1.0) {
+          warnings.push(`Lijkt opvallend mild voor ${cand.split(':')[0]} (+${(jAvg - oAvg).toFixed(1)} pt)`);
+          weight = Math.min(weight, 0.5);
+        }
+      }
+    }
+
+    juryControl.push({
+      judgeModel,
+      judgeFamily: list[0]?.judge_family || 'onbekend',
+      judgements: list.length,
+      averageScore: Number(avg.toFixed(2)),
+      spread: Number(spread.toFixed(2)),
+      weight,
+      warnings,
+    });
+  }
+  return juryControl;
+}
+
 export function getCitrepData(): CitrepResponse {
   const providers = getProviders();
   const scores = db.prepare('SELECT * FROM scores ORDER BY created_at DESC').all() as Array<{
@@ -674,6 +801,10 @@ export function getCitrepData(): CitrepResponse {
   const weights = { jury: 60, facts: 25, thumbs: 15 };
   const fourteenDaysAgo = Date.now() - 14 * 86400_000;
 
+  // Eerst het adviesgewicht per jurylid bepalen; dat gewicht telt daarna echt mee in de score.
+  const juryControl = berekenJuryControl(scores);
+  const juryWeights = new Map(juryControl.map((j) => [j.judgeModel, j.weight]));
+
   // Build candidate stats
   const candidates: CitrepCandidate[] = providers.map((p) => {
     const modelScores = scores.filter((s) => s.candidate_model === p.model).slice(0, 30);
@@ -690,7 +821,8 @@ export function getCitrepData(): CitrepResponse {
     for (const s of modelScores) {
       const ageMs = new Date(s.created_at).getTime();
       const recencyWeight = ageMs < fourteenDaysAgo ? 0.5 : 1.0;
-      const w = recencyWeight * (s.jury_weight || 1.0);
+      const adviesWeight = juryWeights.get(s.judge_model) ?? 1.0;
+      const w = recencyWeight * (s.jury_weight || 1.0) * adviesWeight;
       juryWeightedSum += s.score * w;
       juryWeightTotal += w;
       factsSum += s.hard_facts_score;
@@ -776,62 +908,6 @@ export function getCitrepData(): CitrepResponse {
     if (b.totalScore === null) return -1;
     return b.totalScore - a.totalScore;
   });
-
-  // Build Jury Control (fairness check: average, spread, calibration, bias > 1.5 difference warning)
-  const judgesMap = new Map<string, typeof scores>();
-  for (const s of scores) {
-    const list = judgesMap.get(s.judge_model) || [];
-    list.push(s);
-    judgesMap.set(s.judge_model, list);
-  }
-
-  const juryControl: JuryEvaluator[] = [];
-  for (const [judgeModel, list] of judgesMap.entries()) {
-    const vals = list.map((x) => x.score);
-    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    const variance = vals.reduce((a, b) => a + (b - avg) ** 2, 0) / vals.length;
-    const spread = Math.sqrt(variance);
-    const warnings: string[] = [];
-    let weight = 1.0;
-
-    if (spread < 0.25 && list.length >= 4) {
-      warnings.push('Geeft bijna altijd dezelfde score (lage spreiding)');
-      weight = Math.min(weight, 0.5);
-    }
-    if (avg > 4.65 && list.length >= 4) {
-      warnings.push('Lijkt structureel te mild bij beoordelen');
-      weight = Math.min(weight, 0.5);
-    }
-
-    // Check candidate-specific preference (> 1.0 difference vs other judges for demo clarity, or > 1.5 strict)
-    const perCand = new Map<string, number[]>();
-    for (const s of list) {
-      const arr = perCand.get(s.candidate_model) || [];
-      arr.push(s.score);
-      perCand.set(s.candidate_model, arr);
-    }
-    for (const [cand, cScores] of perCand.entries()) {
-      const jAvg = cScores.reduce((a, b) => a + b, 0) / cScores.length;
-      const otherScores = scores.filter((s) => s.candidate_model === cand && s.judge_model !== judgeModel).map((s) => s.score);
-      if (otherScores.length >= 2) {
-        const oAvg = otherScores.reduce((a, b) => a + b, 0) / otherScores.length;
-        if (jAvg - oAvg > 1.0) {
-          warnings.push(`Lijkt opvallend mild voor ${cand.split(':')[0]} (+${(jAvg - oAvg).toFixed(1)} pt)`);
-          weight = Math.min(weight, 0.5);
-        }
-      }
-    }
-
-    juryControl.push({
-      judgeModel,
-      judgeFamily: list[0]?.judge_family || 'onbekend',
-      judgements: list.length,
-      averageScore: Number(avg.toFixed(2)),
-      spread: Number(spread.toFixed(2)),
-      weight,
-      warnings,
-    });
-  }
 
   const lastRoundRow = db.prepare("SELECT value FROM settings WHERE key = 'last_citrep_round'").get() as { value: string } | undefined;
   const settings = getSettings();
