@@ -121,7 +121,7 @@ test('een limiet zonder tijd pauzeert een uur', async () => {
   });
   assert.equal(uit.ok, true);
   assert.equal(uit.bron, 'gratis');
-  assert.equal(managerCooldownTot('claude'), new Date(nu.getTime() + 3_600_000).toISOString());
+  assert.equal(managerCooldownTot('claude', nu), new Date(nu.getTime() + 3_600_000).toISOString());
 });
 
 test('een te traag programma stopt en valt terug naar gratis', async () => {

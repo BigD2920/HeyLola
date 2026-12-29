@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -59,28 +59,29 @@ export class Uitdelen {
     this.git = opties.git ?? this.echteGit();
     this.werkmap = opties.werkmap;
     this.tijdslimietMs = opties.tijdslimietMs ?? 120_000;
-    this.voerTestenUit = opties.voerTestenUit ?? this.standaardTesten;
+    this.voerTestenUit = opties.voerTestenUit ?? ((map) => this.standaardTesten(map));
   }
 
   private echteGit(): GitBewerkingen {
-    const user = '-c user.email=lola@lokaal -c user.name=lola';
+    const userArgs = ['-c', 'user.email=lola@lokaal', '-c', 'user.name=lola'];
     return {
       maakBranch: async (branch: string) => {
-        execSync(`git ${user} branch ${branch}`, { cwd: this.werkmap, stdio: 'pipe' });
+        execFileSync('git', [...userArgs, 'branch', branch], { cwd: this.werkmap, stdio: 'pipe' });
       },
       maakWorktree: async (pad: string, branch: string) => {
-        execSync(`git worktree add --force ${pad} ${branch}`, { cwd: this.werkmap, stdio: 'pipe' });
+        execFileSync('git', ['worktree', 'add', '--force', pad, branch], { cwd: this.werkmap, stdio: 'pipe' });
       },
       verwijderWorktree: async (pad: string) => {
         try {
-          execSync(`git worktree remove --force ${pad}`, { cwd: this.werkmap, stdio: 'pipe' });
+          execFileSync('git', ['worktree', 'remove', '--force', pad], { cwd: this.werkmap, stdio: 'pipe' });
         } catch {}
         try {
           fs.rmSync(pad, { recursive: true, force: true });
         } catch {}
       },
       commitInWorktree: async (pad: string, bericht: string) => {
-        execSync(`git add -A && git ${user} commit -m ${JSON.stringify(bericht)}`, { cwd: pad, stdio: 'pipe' });
+        execFileSync('git', ['add', '-A'], { cwd: pad, stdio: 'pipe' });
+        execFileSync('git', [...userArgs, 'commit', '-m', bericht], { cwd: pad, stdio: 'pipe' });
       },
     };
   }

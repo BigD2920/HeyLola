@@ -140,7 +140,7 @@ test('limiet met tijd in het verleden pauzeert een uur vanaf nu', async () => {
   });
 
   assert.equal(uit.bron, 'gratis');
-  assert.equal(managerCooldownTot('claude'), new Date(nu.getTime() + 3600_000).toISOString());
+  assert.equal(managerCooldownTot('claude', nu), new Date(nu.getTime() + 3600_000).toISOString());
 });
 
 test('limiet met onleesbare tijd pauzeert een uur vanaf nu', async () => {
@@ -156,7 +156,7 @@ test('limiet met onleesbare tijd pauzeert een uur vanaf nu', async () => {
   });
 
   assert.equal(uit.bron, 'gratis');
-  assert.equal(managerCooldownTot('claude'), new Date(nu.getTime() + 3600_000).toISOString());
+  assert.equal(managerCooldownTot('claude', nu), new Date(nu.getTime() + 3600_000).toISOString());
 });
 
 test('geen-login valt terug naar de gratis AI', async () => {

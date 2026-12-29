@@ -62,7 +62,7 @@ export async function claudeMetVallback(
   const begin = Date.now();
   const instellingen = getManagerInstellingen();
   const maximum = normaliseerMaximum(instellingen.claude.dagMaximum);
-  const cooldown = managerCooldownTot('claude');
+  const cooldown = managerCooldownTot('claude', nu());
   const programma = opties.programma ?? maakClaudeProgramma();
 
   const valTerug = async (reden: string): Promise<ManagerUitkomst> => {
@@ -79,7 +79,7 @@ export async function claudeMetVallback(
         duurMs: duur,
         gebruikt: managerGebruik('claude'),
         maximum,
-        cooldownTot: managerCooldownTot('claude'),
+        cooldownTot: managerCooldownTot('claude', nu()),
       };
     } catch (fout) {
       const melding = fout instanceof Error ? fout.message : String(fout);
@@ -91,7 +91,7 @@ export async function claudeMetVallback(
         fout: melding,
         gebruikt: managerGebruik('claude'),
         maximum,
-        cooldownTot: managerCooldownTot('claude'),
+        cooldownTot: managerCooldownTot('claude', nu()),
       };
     }
   };

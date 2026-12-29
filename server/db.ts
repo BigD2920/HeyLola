@@ -475,10 +475,10 @@ export function managerGebruik(manager: string): number {
   return Number(rij?.aantal ?? 0);
 }
 
-export function managerCooldownTot(manager: string): string | null {
+export function managerCooldownTot(manager: string, nu: Date = new Date()): string | null {
   const rij = db
     .prepare('SELECT tot FROM manager_cooldown WHERE manager = ? AND tot > ?')
-    .get(manager, new Date().toISOString()) as { tot: string } | undefined;
+    .get(manager, nu.toISOString()) as { tot: string } | undefined;
   return rij?.tot ?? null;
 }
 
