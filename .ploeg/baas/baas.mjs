@@ -21,7 +21,10 @@ const vast = [
 const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim(), "i");
 const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const vandaag = () => new Date().toISOString().slice(0, 10);
-const ploeg = () => { const d = js("deelname.json", {}); return js("ploeg.json", []).filter((l) => d[l.id]?.dag); }; // eerst sitrep en denktank, dan pas Hey Lola
+// Gemini heeft een eigen limiet (pot) en doet alleen mee als BigD zelf de sleutel op de pc zette. Alleen modellen die Google gratis aanbiedt.
+const GEMINI = process.env.GEMINI_API_KEY ? [{ id: "gemini", agent: "opencode", model: "google/gemini-3.8-flash", familie: "gemini", pot: "gemini" }, { id: "gemini-licht", agent: "opencode", model: "google/gemini-3.5-flash-lite", familie: "gemini", pot: "gemini-licht" }] : [];
+const pot = (l) => l.pot ?? l.agent;
+const ploeg = () => { const d = js("deelname.json", {}); return [...new Map([...vast, ...js("ploeg-alle.json", []), ...js("ploeg.json", [])].filter((l) => d[l.id]?.dag).map((l) => [l.id, l])).values(), ...GEMINI]; }; // eerst sitrep en denktank, dan pas Hey Lola
 const pad = `${hier}\\staat.json`;
 const staat = existsSync(pad) ? JSON.parse(readFileSync(pad, "utf8")) : { taken: {}, pauze: {}, punten: {} };
 const bewaar = () => {
@@ -52,7 +55,7 @@ const vinger = (map) => createHash("sha1").update(gewijzigd(map).map((f) => f + 
 // Zonder venster en zonder vragen: wat niet in regels.json is toegelaten, wordt door het programma zelf geweigerd.
 const bin = { kilocode: `${process.env.APPDATA}\\npm\\node_modules\\@kilocode\\cli\\node_modules\\@kilocode\\cli-windows-x64\\bin\\kilo.exe`, opencode: `${process.env.APPDATA}\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe` };
 const sessies = new Map(), STIL = 4 * 60_000, VAST = /gratis limiet op|Free model usage limit reached|Free usage limit|Kilo Gateway is unavailable|stond te lang stil|temporarily rate-limited|sign up for free|need to sign up/;
-const rust = (lid, min) => { for (const l of min === 20 ? ploeg().filter((x) => x.agent === lid.agent) : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + (min === 20 ? 10 : min) * 60_000); }; // de gratis limiet geldt per programma voor al zijn modellen samen
+const rust = (lid, min) => { for (const l of min === 20 ? ploeg().filter((x) => pot(x) === pot(lid)) : [lid]) staat.pauze[l.id] = Math.max(staat.pauze[l.id] ?? 0, Date.now() + (min === 20 ? 10 : min) * 60_000); }; // de gratis limiet geldt per programma voor al zijn modellen samen
 const ocLimiet = (vanaf) => { try { return readFileSync(`${process.env.USERPROFILE}\\.local\\share\\opencode\\log\\opencode.log`, "utf8").slice(-60_000).split("\n").some((r) => /Free usage limit reached/.test(r) && Date.parse(/timestamp=(\S+)/.exec(r)?.[1]) > vanaf); } catch { return false; } };
 // Een nakijker mag enkel zijn opdracht lezen, verder niets. Zo kost een beurt een paar stappen in plaats van dertig.
 const KIJKREGELS = JSON.stringify({ permission: { "*": "deny", read: { "*": "deny", "*opdracht.md": "allow" }, edit: "deny", glob: "deny", grep: "deny", list: "deny", bash: "deny", task: "deny", webfetch: "deny", websearch: "deny", external_directory: "deny" } });
@@ -61,16 +64,16 @@ function laat(id, tekst, minuten = 50) {
   const stil = id.startsWith("nakijken-") ? 3 * 60_000 : STIL;
   const keer = (n) => new Promise((klaar) => {
     const begin = Date.now(); let uit = "", laatst = begin, reden = "";
-    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), id.startsWith("nakijken-") ? "Hieronder staan de vraag en alle code. Antwoord meteen in gewone tekst met je oordeel: regel 1 is precies GOED of AANPASSEN. Je hebt geen hulpmiddelen, dus roep er geen aan." : "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: [id.startsWith("nakijken-") ? "pipe" : "ignore", "pipe", "pipe"], env: { ...process.env, KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json`, ...(id.startsWith("nakijken-") ? { KILO_CONFIG_CONTENT: KIJKREGELS, OPENCODE_CONFIG_CONTENT: KIJKREGELS } : {}) } });
+    const k = spawn(bin[s.lid.agent], ["run", "-m", s.lid.model, "--format", "json", ...(s.ses ? ["-s", s.ses] : ["--title", id]), id.startsWith("nakijken-") ? "Hieronder staan de vraag en alle code. Antwoord meteen in gewone tekst met je oordeel: regel 1 is precies GOED of AANPASSEN. Je hebt geen hulpmiddelen, dus roep er geen aan." : "Lees .ploeg/opdracht.md en voer het helemaal uit."], { cwd: s.map, windowsHide: true, stdio: [id.startsWith("nakijken-") ? "pipe" : "ignore", "pipe", "pipe"], env: { ...process.env, GEMINI_API_KEY: "", ...(s.lid.pot ? { GOOGLE_GENERATIVE_AI_API_KEY: process.env.GEMINI_API_KEY } : {}), KILO_CONFIG: `${hier}\\..\\regels.json`, OPENCODE_CONFIG: `${hier}\\..\\regels.json`, ...(id.startsWith("nakijken-") ? { KILO_CONFIG_CONTENT: KIJKREGELS, OPENCODE_CONFIG_CONTENT: KIJKREGELS } : {}) } });
     if (k.stdin) { k.stdin.on("error", () => {}); k.stdin.end(tekst, "utf8"); } // de nakijker krijgt alles via stdin: lezen is voor hem afgesloten
     const lees = (d) => { laatst = Date.now(); uit = (uit + d).slice(-200_000); appendFileSync(`${hier}\\logs\\${id}.log`, d); s.ses ??= /"sessionID":"(ses_\w+)"/.exec(uit)?.[1]; };
     k.stdout.on("data", lees); k.stderr.on("data", lees);
     const kijk = setInterval(() => {
-      if (s.lid.agent === "opencode" && ocLimiet(begin)) reden = "gratis limiet op"; else if (Date.now() - laatst > stil) reden = "stond te lang stil"; else if (Date.now() - begin > minuten * 60_000) reden = "duurde te lang";
+      if (s.lid.agent === "opencode" && !s.lid.pot && ocLimiet(begin)) reden = "gratis limiet op"; else if (Date.now() - laatst > stil) reden = "stond te lang stil"; else if (Date.now() - begin > minuten * 60_000) reden = "duurde te lang";
       if (reden) { clearInterval(kijk); spawnSync("taskkill", ["/PID", String(k.pid), "/T", "/F"], { windowsHide: true }); }
     }, 15_000);
     k.on("error", (e) => { clearInterval(kijk); klaar({ code: 1, uit: String(e) }); });
-    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op" || /Free model usage limit reached|Free usage limit/.test(uit.slice(-6000))) { rust(s.lid, 20); log(`${s.lid.agent}: gratis limiet op, hele programma 10 minuten rust`); } else if (/Kilo Gateway is unavailable/.test(uit.slice(-6000))) rust(s.lid, 3); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
+    k.on("close", (code) => { clearInterval(kijk); if (reden) log(`${id}: ${reden}`); if (reden === "gratis limiet op" || /Free model usage limit reached|Free usage limit/.test(uit.slice(-6000)) || (s.lid.pot && /RESOURCE_EXHAUSTED|exceeded your current quota|"statusCode":429/.test(uit.slice(-6000)))) { rust(s.lid, 20); log(`${pot(s.lid)}: gratis limiet op, hele programma 10 minuten rust`); } else if (/Kilo Gateway is unavailable/.test(uit.slice(-6000))) rust(s.lid, 3); else if (reden === "stond te lang stil") rust(s.lid, 15); else if (/temporarily rate-limited/.test(uit.slice(-3000))) rust(s.lid, 10);
       if (!reden && n < 6 && /Another Kilo account operation is running/.test(uit.slice(-3000))) return void slaap(4000 + Math.random() * 12_000).then(() => keer(n + 1)).then(klaar); // twee Kilo's tegelijk: even wachten en opnieuw
       klaar({ code: code ?? 1, uit: `${uit}\n${reden}` }); });
   });
@@ -118,7 +121,8 @@ function maker(taakId, naam) { const t = staat.taken[taakId]; if (t && naam && !
 function makers(taakId, sessie, bouwer) {
   const eerste = js("ploeg.json", []).find((l) => sessie?.startsWith(`${taakId}-${l.id}-`)); if (eerste) maker(taakId, eerste.id);
   const namen = staat.taken[taakId]?.makers ?? [];
-  return [...new Set([bouwer.familie, ...namen.map((n) => js("ploeg.json", []).find((l) => l.id === n)?.familie ?? n)])];
+  // Wie een afgewerkt stuk alleen oppikt om het te laten controleren, schreef niets en mag het dus wel nakijken.
+  return [...new Set([...(!namen.length || namen.includes(bouwer.id) ? [bouwer.familie] : []), ...namen.map((n) => js("ploeg.json", []).find((l) => l.id === n)?.familie ?? n)])];
 }
 function hervat(taakId, lid) {
   const t = staat.taken[taakId], id = t?.hervat, map = `${wortel}\\${id}`; if (!id) return; delete t.hervat;
@@ -139,7 +143,7 @@ async function controleer(map, taak) {
   for (const f of bestanden) {
     if (!existsSync(`${map}\\${f}`)) { fout.push(`${f} is verwijderd, zet het terug`); continue; }
     const t = readFileSync(`${map}\\${f}`, "utf8");
-    if (PRIVE.test(t) || /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-[A-Za-z0-9_-]{32}|AIza[A-Za-z0-9_-]{35}|BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+\/=]{40}/.test(t)) fout.push(`${f}: bevat een naam, werkgever, adres of sleutel. Haal dat weg.`);
+    if ((process.env.GEMINI_API_KEY && t.includes(process.env.GEMINI_API_KEY)) || PRIVE.test(t) || /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-[A-Za-z0-9_-]{32}|AIza[A-Za-z0-9_-]{35}|BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+\/=]{40}/.test(t)) fout.push(`${f}: bevat een naam, werkgever, adres of sleutel. Haal dat weg.`);
     if (/assert(\.ok)?\(\s*true\s*[,)]|\b(test|it|describe)\.(skip|only|todo)\b|skip:\s*true|@ts-nocheck|eslint-disable/.test(t)) fout.push(`${f}: bevat een test die niets bewijst, een overgeslagen test of een uitgezette controle.`);
   }
   if (taak.test && !bestanden.some((f) => /^tests\/.*\.test\.ts$/.test(f))) fout.push("Er is geen nieuwe of gewijzigde test in tests/.");
@@ -339,7 +343,9 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
     if (wachtend && ploeg().filter((l) => !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id)).length <= wachtend * 2) continue; // nakijken gaat voor op nieuw bouwen, met reserve voor een tweede nakijker
     if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
     const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
-    const lid = zelf || vrij(); if (!lid) continue;
+    // Schreven er al drie aan mee, geef het dan aan een van hen: zo blijft er altijd iemand over die mag nakijken.
+    const mee = staat.taken[id]?.makers ?? [], over = ploeg().filter((l) => !mee.includes(l.id));
+    const lid = zelf || (mee.length >= 3 ? vrij(over.map((l) => l.familie)) || (over.length > 3 ? vrij() : undefined) : vrij()); if (!lid) continue;
     if (!existsSync(`${repo}\\.ploeg\\taken\\${id}.md`)) { log(`geen opdracht voor ${id}`); continue; }
     pak(id, taak, lid); await slaap(4000);
   }

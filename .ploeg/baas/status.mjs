@@ -26,8 +26,15 @@ export function schrijfStatus(staat, ploeg) {
   // Claude raakt claude.nu aan bij elke controle. Blijft dat 90 minuten uit, dan is de gratis AI met de beste punten manager.
   let claude = 0; try { claude = statSync(`${hier}\\claude.nu`).mtimeMs; } catch { /* nooit geweest */ }
   const best = [...ploeg].sort((a, b) => (staat.punten?.[b.id] ?? 0) - (staat.punten?.[a.id] ?? 0))[0]?.id ?? "ploegbaas";
-  const uit = { manager: nu - claude < 90 * 60_000 ? "Claude" : `${best} (invaller)`, tijd: nu, laatste, pct: top._pct, klaar: stappen.filter((x) => x.p === 100).length, totaal: stappen.length, bezig, ais: ploeg.length,
-    wacht: pauze.length === ploeg.length ? `alle gratis limieten zijn even op, verder om ${uur(Math.min(...pauze.map(([, v]) => v)))}` : "", rust: pauze.length,
+  // Waarom ligt het stil, en wanneer gaat het verder?
+  let wacht = pauze.length === ploeg.length ? `alle gratis limieten zijn even op, verder om ${uur(Math.min(...pauze.map(([, v]) => v)))}` : "";
+  if (!wacht && !bezig) for (const [id, t] of Object.entries(st).filter(([, t]) => t.stand === "nakijken")) {
+    const mag = ploeg.filter((l) => !(t.makers ?? [t.wie]).includes(l.id)), vrijOm = Math.min(...mag.map((l) => staat.pauze?.[l.id] ?? 0));
+    if (!mag.length) wacht = `iedereen schreef mee aan ${id}, er is een nieuwe AI nodig om het na te kijken`; else if (vrijOm > nu) wacht = `wie ${id} mag nakijken zit op zijn limiet, verder om ${uur(vrijOm)}`;
+  }
+  const stil = js("stilstand.json", null); if (!wacht && !bezig && stil && nu - stil.tijd < 1200_000) wacht = `stond stil sinds ${uur(stil.sinds)}: ${stil.reden}. Herstart om ${uur(stil.tijd)}`;
+  const uit = { gemini: Boolean(process.env.GEMINI_API_KEY), manager: nu - claude < 90 * 60_000 ? "Claude" : `${best} (invaller)`, tijd: nu, laatste, pct: top._pct, klaar: stappen.filter((x) => x.p === 100).length, totaal: stappen.length, bezig, ais: ploeg.length,
+    wacht, rust: pauze.length,
     accu: a && !a.laadt && nu - a.tijd < 900_000 ? a.pct : -1, fouten: `${extra.filter(([id]) => st[id]?.stand === "klaar").length} van ${extra.length}`, stappen };
   writeFileSync(`${hier}\\status.tmp`, JSON.stringify(uit)); renameSync(`${hier}\\status.tmp`, `${hier}\\status.json`);
 }
