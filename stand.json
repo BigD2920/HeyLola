@@ -1,6 +1,6 @@
 {
- "tijd": 1798516021743,
- "pct": 73.1,
+ "tijd": 1798516622657,
+ "pct": 75.8,
  "klaar": 9,
  "totaal": 13,
  "stappen": [
@@ -69,8 +69,8 @@
   },
   {
    "naam": "5c: alles aan Lola koppelen",
-   "zin": "wordt gebouwd",
-   "p": 50,
+   "zin": "terug voor verbetering, ronde 1",
+   "p": 85,
    "fase": 1,
    "wie": "kilo-auto"
   },
