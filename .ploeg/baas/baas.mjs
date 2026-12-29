@@ -155,8 +155,16 @@ async function controleer(map, taak) {
   return { fout, bestanden };
 }
 
-const vrij = (niet = []) => ploeg().filter((l) => !niet.includes(l.familie) && !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id))
-  .sort((a, b) => (staat.punten[b.id] ?? 0) - (staat.punten[a.id] ?? 0))[0];
+// Van elke aanbieder (pot) werken er hoogstens PERPOT tegelijk, zodat niet alles samen op zijn limiet loopt. Licht werk gaat eerst naar lichte modellen, de rest naar de sterkste.
+// Welke modellen licht zijn is een inschatting; de punten die ze met echt werk verdienen, tellen daarna.
+const PERPOT = 2, LICHT = new Set(["flint", "kilo-open", "nemotron-vl", "solar", "iceman", "gemini-licht"]);
+const drukte = (p) => [...bezig.keys()].filter((id) => { const l = ploeg().find((x) => x.id === id); return l && pot(l) === p; }).length;
+const enkelLokaal = () => js("knoppen.json", {}).lokaal === "enkel"; // dan start de ploeg geen cloud-AI's; wie bezig is maakt zijn beurt af
+const kanNu = (l) => !enkelLokaal() && !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id) && drukte(pot(l)) < PERPOT;
+const vrij = (niet = [], licht = false) => ploeg().filter((l) => !niet.includes(l.familie) && kanNu(l))
+  .sort((a, b) => (licht ? 1 : -1) * (LICHT.has(b.id) - LICHT.has(a.id)) || (staat.punten[b.id] ?? 0) - (staat.punten[a.id] ?? 0))[0];
+// Bouwen mag alleen als er daarna nog een andere aanbieder vrij is om na te kijken, of als er maar een aanbieder over is.
+const reserveOk = (lid) => { const potten = new Set(ploeg().filter((l) => !(staat.pauze[l.id] > Date.now())).map(pot)); return potten.size < 2 || [...potten].some((p) => p !== pot(lid) && drukte(p) === 0); };
 const bezig = new Map();
 const punt = (id, n) => (staat.punten[id] = (staat.punten[id] ?? 0) + n);
 
@@ -328,7 +336,7 @@ for (const arg of process.argv.slice(2)) { const [id, lid, s] = arg.split("="); 
 const eind = Date.now() + 6 * 24 * 3600_000;
 while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   const taken = lees();
-  if (staat.deelname !== vandaag() && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore" }).unref(); }
+  if (!enkelLokaal() && staat.deelname !== vandaag() && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore" }).unref(); }
   const open = Object.entries(taken).filter(([id, t]) => !lopend.has(id) && !["klaar", "VASTGELOPEN"].includes(staat.taken[id]?.stand) && t.na.every((n) => staat.taken[n]?.stand === "klaar"));
   if (Date.now() - (laatsteTakken ?? 0) > 120_000) { // programma's die online werken, claimen een taak met een tak ai/<naam>/<taak> op GitHub
     laatsteTakken = Date.now(); const e = js("extern.json", {}); let nieuw = false;
@@ -342,10 +350,10 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
     const wachtend = Object.entries(staat.taken).filter(([i, t]) => t.stand === "nakijken" && ![...bezig.values()].includes(`nakijken ${i}`)).length;
     if (wachtend && ploeg().filter((l) => !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id)).length <= wachtend * 2) continue; // nakijken gaat voor op nieuw bouwen, met reserve voor een tweede nakijker
     if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
-    const zelf = staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
+    const zelf = !enkelLokaal() && staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
     // Schreven er al drie aan mee, geef het dan aan een van hen: zo blijft er altijd iemand over die mag nakijken.
     const mee = staat.taken[id]?.makers ?? [], over = ploeg().filter((l) => !mee.includes(l.id));
-    const lid = zelf || (mee.length >= 3 ? vrij(over.map((l) => l.familie)) || (over.length > 3 ? vrij() : undefined) : vrij()); if (!lid) continue;
+    const lid = zelf || (mee.length >= 3 ? vrij(over.map((l) => l.familie), taak.extra) || (over.length > 3 ? vrij([], taak.extra) : undefined) : vrij([], taak.extra)); if (!lid || !reserveOk(lid)) continue;
     if (!existsSync(`${repo}\\.ploeg\\taken\\${id}.md`)) { log(`geen opdracht voor ${id}`); continue; }
     pak(id, taak, lid); await slaap(4000);
   }
