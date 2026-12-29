@@ -1,6 +1,6 @@
-# Stand van Hey Lola, 28-12-2026, 17:55
+# Stand van Hey Lola, 29-12-2026, 05:30
 
-Alles hieronder loopt door zonder Claude. Lees dit eerst als je overneemt.
+Alles hieronder loopt door zonder Claude. Neem je over, begin dan bij https://github.com/BigD2920/softwarefabriek/blob/main/apps/hey-lola/OVERNEMEN.md. De stand van dit moment staat in tak `ploeg/stand`, bestand `stand.json`.
 
 ## Vaste volgorde van de eigenaar
 1. Hey Lola volledig af en grondig getest. 2. De Softwarefabriek. 3. StudyBuddy als eigen programma, zie https://github.com/BigD2920/softwarefabriek/issues/544. 4. JobHunter. 5. De rest.
@@ -18,10 +18,9 @@ Altijd gratis. Betalen, versturen, wissen en accounts vragen eerst een ja van de
 ## Stand
 | Stap | Stand |
 |---|---|
-| 1 AI-programma starten | goedgekeurd |
-| 4 toestemming, 5a takenlijst, 6a stemmen | gebouwd, eigen tests groen. Claude vond en herstelde fouten; een andere AI moet nog nakijken |
-| 8a wanneer een ronde mag | uitgedeeld aan Freebuff, na 45 minuten zonder werk neemt een andere AI over |
-| 6b, 2, 8b, 5b, 5c, 7, 12 (tabblad Apps), 9 (stresstest) | wachten op de stappen ervoor, volgorde staat in `.ploeg/baas/taken.json` |
+| 1, 4, 5a, 6a, 8a, 6b, 2, 5b, 8b | goedgekeurd, 9 van 13. 5b en 2 kregen een lichte controle: streng nakijken voor ze naar `main` gaan |
+| 5c koppelen | gebouwd of in nakijken |
+| 7 meekijken, 12 tabblad Apps, 9 stresstest | wachten op de stappen ervoor |
 | 3 Antigravity, 10 gsm, 11 kleine Lola op het bureaublad | later: softwarefabriek #521, #526, #549 |
 
 ## Hoe het vanzelf doorloopt
