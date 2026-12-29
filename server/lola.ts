@@ -1,7 +1,17 @@
 import type { ChatMessage, RouteType, TaskRecord, WorkflowStep } from '../src/types.ts';
-import { appendAudit, db, getManagerSeats, getMemories, isKillSwitchActive } from './db.ts';
+import {
+  appendAudit,
+  beginCitrepRonde,
+  db,
+  eindigCitrepRonde,
+  getManagerSeats,
+  getMemories,
+  isKillSwitchActive,
+} from './db.ts';
+import type { RondeBron } from './db.ts';
 import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
+import { claudeMetVallback } from './managers.ts';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -379,30 +389,34 @@ Voeg daarna een korte witregel toe en vat elke invalshoek puntsgewijs samen (elk
   } else {
     // GROOT WERK: stoel 1 plant, een werker werkt uit, stoel 2 kijkt echt na (+ goedkeuring bij risico)
     const [seat1, seat2] = getManagerSeats();
-    const seatFirst = (name: string) => {
-      const list = rankedProviders();
-      return [...list.filter((p) => p.model === name), ...list.filter((p) => p.model !== name)];
-    };
+    const gratisVraag =
+      (uitsluitFamilie?: string) =>
+      async (tekst: string, systeem: string): Promise<{ tekst: string; model: string; familie: string }> => {
+        let lijst = rankedProviders();
+        if (uitsluitFamilie) lijst = lijst.filter((p) => p.family !== uitsluitFamilie);
+        if (lijst.length === 0) lijst = rankedProviders();
+        const antwoord = await askFirst(lijst, { input: tekst, system: systeem });
+        return { tekst: antwoord.text, model: antwoord.model, familie: antwoord.family };
+      };
 
     const tPlan = Date.now();
-    const planRes = await askFirst(seatFirst(seat1.activeName), {
-      input: withHistory(cleanPrompt),
-      system: `Je bent stoel 1 (plan) van Hey Lola.
+    const plan = await claudeMetVallback(
+      1,
+      'plan',
+      withHistory(cleanPrompt),
+      `Je bent stoel 1 (plan) van Hey Lola.
 Maak een kort, concreet plan van aanpak in 3 korte stappen (Nederlands). Vermeld ook of een stap goedkeuring vereist.`,
-    });
+      { gratisVraag: gratisVraag() },
+    );
+    if (!plan.ok) throw new Error(plan.fout || 'Geen AI kon een plan maken.');
+    const planText = plan.tekst ?? '';
     const planDur = Date.now() - tPlan;
-    const planText = planRes.text;
-
-    db.prepare(
-      `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
-       VALUES (?, ?, ?, 'plan', 'ok', ?, NULL, ?)`
-    ).run(1, planRes.model, 1, planDur, nowIso());
 
     steps.push({
       id: `step-mgmt-${Date.now()}`,
       column: 'Management',
       label: 'Plan gemaakt',
-      who: `Stoel 1: ${planRes.model} (invaller voor ${seat1.primaryName})`,
+      who: `Stoel 1: ${plan.model}${plan.invaller ? ` (invaller voor ${seat1.primaryName})` : ''}`,
       status: 'done',
       durationMs: planDur,
       tokens: estimateTokens(planText),
@@ -443,39 +457,35 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
 
     // Echte controle door stoel 2, liefst een ander model dan de werker.
     const tCheck = Date.now();
-    const others = seatFirst(seat2.activeName);
-    const checkers = [...others.filter((p) => p.family !== workRes.family), ...others.filter((p) => p.family === workRes.family)];
-    let check: AiAnswer | null = null;
-    try {
-      check = await askFirst(checkers, {
-        input: `Opdracht: ${cleanPrompt}\n\nUitwerking:\n${fullAnswer}`,
-        system:
-          'Je kijkt werk van een andere AI na. Zet in "goed" true als de uitwerking klopt en de opdracht volgt, anders false. Zet in "opmerking" in één korte Nederlandse zin wat er mis is of ontbreekt.',
-        json: true,
-      });
-    } catch {
-      // Geen controle mogelijk: dat tonen we eerlijk hieronder.
-    }
-    const verdict = check ? parseJsonObject(check.text) : null;
+    const controle = await claudeMetVallback(
+      2,
+      'controle',
+      `Opdracht: ${cleanPrompt}\n\nUitwerking:\n${fullAnswer}`,
+      'Je kijkt werk van een andere AI na. Zet in "goed" true als de uitwerking klopt en de opdracht volgt, anders false. Zet in "opmerking" in één korte Nederlandse zin wat er mis is of ontbreekt.',
+      { gratisVraag: gratisVraag(workRes.family) },
+    );
+    const check =
+      controle.ok && controle.tekst && controle.model
+        ? { tekst: controle.tekst, model: controle.model, familie: controle.bron === 'claude' ? 'claude' : 'gratis' }
+        : null;
+    const verdict = check ? parseJsonObject(check.tekst) : null;
     const checked = typeof verdict?.goed === 'boolean';
     const remark = typeof verdict?.opmerking === 'string' ? verdict.opmerking : '';
     const checkDur = Date.now() - tCheck;
     totalLatency += checkDur;
-    if (check) {
-      db.prepare(
-        `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
-         VALUES (2, ?, 1, 'controle', 'ok', ?, NULL, ?)`
-      ).run(check.model, checkDur, nowIso());
-    }
     if (checked && verdict?.goed === false && remark) fullAnswer += `\n\nOpmerking bij de controle: ${remark}`;
     steps.push({
       id: `step-check-${Date.now()}`,
       column: 'Controle',
       label: !checked ? 'Niet nagekeken' : verdict?.goed ? 'Nagekeken' : 'Opmerking gevonden',
-      who: check ? `Stoel 2: ${check.model} (invaller voor ${seat2.primaryName})` : 'Geen AI beschikbaar',
+      who: check
+        ? `Stoel 2: ${check.model}${
+            check.model === 'claude' || controle.invaller ? ` (invaller voor ${seat2.primaryName})` : ''
+          }`
+        : 'Geen AI beschikbaar',
       status: checked ? 'done' : 'error',
       durationMs: checkDur,
-      tokens: check ? estimateTokens(check.text) : 0,
+      tokens: check ? estimateTokens(check.tekst) : 0,
       inputSummary: `Uitwerking van ${workRes.model}`,
       outputSummary: checked ? remark || 'Geen opmerkingen.' : 'De controle gaf geen bruikbaar oordeel. Kijk het zelf na.',
       timestamp: nowIso(),
@@ -585,8 +595,12 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
   };
 }
 
-export async function runCitrepEvaluationRound() {
-  if (isKillSwitchActive()) throw new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
+function noodstopFout(): Error {
+  return new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
+}
+
+export async function runCitrepEvaluationRound(bron: RondeBron = 'handmatig', nu: Date = new Date()) {
+  if (isKillSwitchActive()) throw noodstopFout();
   const pool = usableProviders();
   const pick = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
   if (new Set(pool.map((p) => p.family)).size < 2) {
@@ -602,54 +616,69 @@ export async function runCitrepEvaluationRound() {
   ];
   const chosen = pick(samplePrompts);
 
-  const answer = await askModel(candidate, {
-    input: chosen.q,
-    system: 'Antwoord kort en natuurlijk in het Nederlands (max 3 zinnen).',
-    thinking: 'minimal',
-  });
-  const latencyMs = answer.latencyMs;
-  const answerText = answer.text;
+  const rondeId = beginCitrepRonde(nu, bron);
+  let uitkomst: 'ok' | 'afgebroken' | 'fout' = 'fout';
+  try {
+    const answer = await askModel(candidate, {
+      input: chosen.q,
+      system: 'Antwoord kort en natuurlijk in het Nederlands (max 3 zinnen).',
+      thinking: 'minimal',
+    });
+    if (isKillSwitchActive()) {
+      uitkomst = 'afgebroken';
+      throw noodstopFout();
+    }
+    const latencyMs = answer.latencyMs;
+    const answerText = answer.text;
 
-  const judged = await askModel(judge, {
-    input: `Vraag: ${chosen.q}\nAntwoord van anonieme kandidaat: ${answerText}`,
-    system:
-      'Je bent een blind jurylid. Zet in "score" een eerlijk cijfer van 1.0 tot 5.0 en in "reason" één korte Nederlandse reden. Gebruik de hele schaal.',
-    thinking: 'minimal',
-    json: true,
-  });
-  const parsed = parseJsonObject(judged.text);
-  const score = Number(parsed?.score);
-  if (!parsed || !Number.isFinite(score) || score < 1 || score > 5) {
-    throw new Error(`${judge.model} gaf geen geldig cijfer. Er is niets opgeslagen.`);
+    const judged = await askModel(judge, {
+      input: `Vraag: ${chosen.q}\nAntwoord van anonieme kandidaat: ${answerText}`,
+      system:
+        'Je bent een blind jurylid. Zet in "score" een eerlijk cijfer van 1.0 tot 5.0 en in "reason" één korte Nederlandse reden. Gebruik de hele schaal.',
+      thinking: 'minimal',
+      json: true,
+    });
+    if (isKillSwitchActive()) {
+      uitkomst = 'afgebroken';
+      throw noodstopFout();
+    }
+    const parsed = parseJsonObject(judged.text);
+    const score = Number(parsed?.score);
+    if (!parsed || !Number.isFinite(score) || score < 1 || score > 5) {
+      throw new Error(`${judge.model} gaf geen geldig cijfer. Er is niets opgeslagen.`);
+    }
+    const reason = typeof parsed.reason === 'string' ? parsed.reason : 'Geen reden gegeven.';
+    const hardFacts = latencyMs < 1200 ? 4.6 : latencyMs < 2500 ? 4.2 : 3.6;
+
+    db.prepare(
+      `INSERT INTO scores (candidate_model, judge_model, judge_family, task_type, score, calibration_ok, jury_weight, hard_facts_score, latency_ms, failed, user_thumb, reason, answer_excerpt, created_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1.0, ?, ?, 0, 0, ?, ?, ?)`
+    ).run(
+      candidate.model,
+      judge.model,
+      judge.family,
+      chosen.type,
+      score,
+      hardFacts,
+      latencyMs,
+      reason,
+      answerText.slice(0, 140),
+      nowIso()
+    );
+
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_citrep_round', ?)").run(nowIso());
+    appendAudit('citrep_round', 'citrep', 'OK', `Blinde ronde: ${candidate.model} beoordeeld door ${judge.model} (${score}/5)`);
+    uitkomst = 'ok';
+
+    return {
+      candidate: candidate.model,
+      judge: judge.model,
+      taskType: chosen.type,
+      score,
+      reason,
+      latencyMs,
+    };
+  } finally {
+    eindigCitrepRonde(rondeId, uitkomst);
   }
-  const reason = typeof parsed.reason === 'string' ? parsed.reason : 'Geen reden gegeven.';
-  const hardFacts = latencyMs < 1200 ? 4.6 : latencyMs < 2500 ? 4.2 : 3.6;
-
-  db.prepare(
-    `INSERT INTO scores (candidate_model, judge_model, judge_family, task_type, score, calibration_ok, jury_weight, hard_facts_score, latency_ms, failed, user_thumb, reason, answer_excerpt, created_at)
-     VALUES (?, ?, ?, ?, ?, 1, 1.0, ?, ?, 0, 0, ?, ?, ?)`
-  ).run(
-    candidate.model,
-    judge.model,
-    judge.family,
-    chosen.type,
-    score,
-    hardFacts,
-    latencyMs,
-    reason,
-    answerText.slice(0, 140),
-    nowIso()
-  );
-
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_citrep_round', ?)").run(nowIso());
-  appendAudit('citrep_round', 'citrep', 'OK', `Blinde ronde: ${candidate.model} beoordeeld door ${judge.model} (${score}/5)`);
-
-  return {
-    candidate: candidate.model,
-    judge: judge.model,
-    taskType: chosen.type,
-    score,
-    reason,
-    latencyMs,
-  };
 }

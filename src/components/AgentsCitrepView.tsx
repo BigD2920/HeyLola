@@ -331,7 +331,7 @@ export const AgentsCitrepView: React.FC<AgentsCitrepViewProps> = ({
               • Gewogen formule: Jury {citrep.weights.jury}% · Harde feiten (snelheid) {citrep.weights.facts}% · Jouw duim {citrep.weights.thumbs}%. Oordelen ouder dan 14 dagen tellen half mee.
             </p>
             <p>
-              • Voorkeurscontrole: wijkt een jurylid sterk af voor één kandidaat of geeft het altijd dezelfde score, dan krijgt het hier een waarschuwing. Het telt nog wel volledig mee.
+              • Voorkeurscontrole: wijkt een jurylid sterk af voor één kandidaat of geeft het altijd dezelfde score, dan waarschuwt Citrep hier en telt dat oordeel maar half mee (0,5×) in de score.
             </p>
           </div>
         )}

@@ -32,7 +32,8 @@ import type {
   TaskRecord,
   WorkflowStep,
 } from './types';
-import { matchWake } from './wakeWord';
+import { kiesStem, nederlandseStemmen, voorlezen, type BrowserStem } from './stemmen';
+import { beslisHerkenning, beslisMicrofoonFout, moetZwijgen } from './spraak';
 import { applyThemeToDocument } from './themes/themes';
 import { KeeshondMascot, VoiceWaveBars, getMascotLabel } from './components/KeeshondMascot';
 import { NoodstopScreen } from './components/NoodstopScreen';
@@ -68,6 +69,7 @@ const DEFAULT_LOCAL_SETTINGS: LolaSettings = {
   reducedMotion: false,
   showMascot: true,
   voiceSpeed: 1.0,
+  voiceId: null,
   pauseMs: 1200,
   wakeWordEnabled: false,
   ttsEnabled: true,
@@ -123,6 +125,32 @@ export default function App() {
   const silenceTimerRef = useRef<number | null>(null);
   const transcriptBufferRef = useRef<string>('');
   const abortCtrlRef = useRef<AbortController | null>(null);
+  const isSpeakingRef = useRef(false);
+  isSpeakingRef.current = isSpeaking;
+  const [browserStemmen, setBrowserStemmen] = useState<BrowserStem[]>([]);
+
+  // De browser laadt stemmen soms pas later: luister naar voiceschanged.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const laden = () => {
+      const lijst = window.speechSynthesis.getVoices().map((v) => ({
+        name: v.name,
+        lang: v.lang,
+        localService: v.localService,
+        voiceURI: v.voiceURI,
+      }));
+      setBrowserStemmen(lijst);
+    };
+    laden();
+    window.speechSynthesis.addEventListener('voiceschanged', laden);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', laden);
+  }, []);
+
+  const nederlandseLijst = useMemo(() => nederlandseStemmen(browserStemmen), [browserStemmen]);
+  const stemKeuze = useMemo(
+    () => kiesStem(browserStemmen, settings.voiceId),
+    [browserStemmen, settings.voiceId]
+  );
 
   // Apply theme (live hover preview takes precedence without saving)
   useEffect(() => {
@@ -209,15 +237,28 @@ export default function App() {
   }, []);
 
   const speakText = useCallback(
-    (text: string) => {
+    (text: string, stemIdOverride?: string | null) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const voor = voorlezen(text);
+      if (!voor.tekst) return;
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
+      const utter = new SpeechSynthesisUtterance(voor.tekst);
       utter.lang = settings.language || 'nl-BE';
       utter.rate = settings.voiceSpeed || 1.0;
 
       const voices = window.speechSynthesis.getVoices();
+      const browserLijst: BrowserStem[] = voices.map((v) => ({
+        name: v.name,
+        lang: v.lang,
+        localService: v.localService,
+        voiceURI: v.voiceURI,
+      }));
+      const keuze = kiesStem(browserLijst, stemIdOverride !== undefined ? stemIdOverride : settings.voiceId);
+      const gekozen = keuze.stem
+        ? voices.find((v) => v.voiceURI === keuze.stem?.id || v.name === keuze.stem?.id)
+        : undefined;
       const dutchVoice =
+        gekozen ||
         voices.find((v) => v.lang.toLowerCase().startsWith('nl-be')) ||
         voices.find((v) => v.lang.toLowerCase().startsWith('nl'));
       if (dutchVoice) utter.voice = dutchVoice;
@@ -227,7 +268,7 @@ export default function App() {
       utter.onerror = () => setIsSpeaking(false);
       window.speechSynthesis.speak(utter);
     },
-    [settings.language, settings.voiceSpeed]
+    [settings.language, settings.voiceSpeed, settings.voiceId]
   );
 
   // ── Send Prompt to Server ──
@@ -395,9 +436,8 @@ export default function App() {
       };
 
       rec.onerror = (ev) => {
-        if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-          setVoiceNotice('Microfoon niet bereikbaar. Controleer je browsertoestemming of typ je vraag.');
-        }
+        const melding = beslisMicrofoonFout(ev.error);
+        if (melding) setVoiceNotice(melding);
         stopListening();
       };
 
@@ -434,9 +474,8 @@ export default function App() {
     setSelectedStep(null);
   }, [stopListening, stopSpeaking]);
 
-  // ── Waakwoord "Hey Lola": luistert alleen als de schakelaar aan staat en Lola zelf stil is ──
-  const wakeActive =
-    settings.wakeWordEnabled && !killSwitch && !isListening && !isSending && !isSpeaking;
+  // ── Waakwoord "Hey Lola": luistert zolang de schakelaar aan staat, ook om Lola te onderbreken ──
+  const wakeActive = settings.wakeWordEnabled && !killSwitch && !isListening && !isSending;
   const wakeHandlerRef = useRef<(rest: string) => void>(() => {});
   wakeHandlerRef.current = (rest) => (rest ? sendMessage(rest) : startListening());
 
@@ -458,8 +497,18 @@ export default function App() {
     rec.interimResults = false;
     rec.onresult = (event) => {
       if (heard) return;
-      heard = matchWake(event.results[event.results.length - 1][0].transcript);
-      if (heard) rec.stop();
+      const transcript = event.results[event.results.length - 1][0].transcript;
+      const beslissing = beslisHerkenning(transcript, isSpeakingRef.current);
+      if (beslissing.actie === 'negeer') return;
+      if (beslissing.actie === 'zwijg') {
+        if (moetZwijgen(isSpeakingRef.current, transcript)) stopSpeaking();
+        // Alleen het waakwoord gaat verder; "stop" of gewone spraak laat Lola enkel zwijgen.
+        if (!beslissing.waakwoord) return;
+      } else if (!beslissing.waakwoord) {
+        return;
+      }
+      heard = { rest: beslissing.tekst };
+      rec.stop();
     };
     rec.onerror = (ev) => {
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
@@ -1263,6 +1312,11 @@ export default function App() {
               auditLogs={auditLogs}
               onTriggerNoodstop={() => handleToggleKillSwitch(true)}
               onTestSpeak={() => speakText('Ja, ik luister.')}
+              stemmen={nederlandseLijst}
+              gekozenStemId={stemKeuze.stem?.id ?? null}
+              stemMelding={browserStemmen.length > 0 ? stemKeuze.melding : null}
+              onKiesStem={(id) => handleUpdateSettings({ voiceId: id })}
+              onLuisterStem={(id) => speakText('Hallo, ik ben Lola. Zo klinkt deze stem.', id)}
             />
           </div>
         )}

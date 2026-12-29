@@ -15,6 +15,7 @@ import {
   getMemories,
   getMessages,
   getProviders,
+  getRondeStand,
   getRecentTasks,
   getSessions,
   getSettings,
@@ -24,6 +25,7 @@ import {
   hasKey,
   syncMemoryMarkdown,
 } from './server/db.ts';
+import { startAchtergrondRondes } from './server/rondes.ts';
 import { handleChatTurn, runCitrepEvaluationRound } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
 import type { RouteType } from './src/types.ts';
@@ -128,9 +130,19 @@ async function startServer() {
     res.json({ ok: true, thumb });
   });
 
+  let lopendeRondes = 0;
+  const voerRondeUit = async (bron: 'handmatig' | 'achtergrond') => {
+    lopendeRondes += 1;
+    try {
+      return await runCitrepEvaluationRound(bron);
+    } finally {
+      lopendeRondes -= 1;
+    }
+  };
+
   app.post('/api/citrep/run-round', async (_req, res) => {
     try {
-      const round = await runCitrepEvaluationRound();
+      const round = await voerRondeUit('handmatig');
       res.json({ ok: true, round, citrep: getCitrepData() });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Citrep-ronde mislukt.';
@@ -308,9 +320,28 @@ async function startServer() {
     });
   }
 
+  // Achtergrondrondjes: alleen als de schakelaar aan staat, binnen de regels van
+  // magRonde, en gestopt door de noodstop (ook midden in een ronde).
+  const stopAchtergrond = startAchtergrondRondes({
+    nu: () => new Date(),
+    stand: (nu) => ({ ...getRondeStand(nu), rondeBezig: lopendeRondes > 0 }),
+    voerRondeUit: () => voerRondeUit('achtergrond'),
+    plan: (vertragingMs, taak) => {
+      const timer = setTimeout(taak, vertragingMs);
+      return {
+        unref: () => timer.unref(),
+        annuleer: () => clearTimeout(timer),
+      };
+    },
+    meld: (tekst) => console.log(tekst),
+  });
+
   app.listen(PORT, HOST, () => {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
   });
+
+  process.once('SIGINT', stopAchtergrond);
+  process.once('SIGTERM', stopAchtergrond);
 }
 
 startServer();

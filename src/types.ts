@@ -87,6 +87,18 @@ export interface ManagerSeatStatus {
   isInvaller: boolean;
   invallerReason?: string;
   callsToday: number;
+  verbruikToday?: number;
+  dagMaximum?: number;
+  cooldownTot?: string | null;
+}
+
+export interface ManagerInstelling {
+  enabled: boolean;
+  dagMaximum: number;
+}
+
+export interface ManagerInstellingen {
+  claude: ManagerInstelling;
 }
 
 export interface ApprovalRecord {
@@ -178,6 +190,7 @@ export interface LolaSettings {
   reducedMotion: boolean;
   showMascot: boolean;
   voiceSpeed: number;
+  voiceId: string | null;
   pauseMs: number;
   wakeWordEnabled: boolean;
   ttsEnabled: boolean;
@@ -186,6 +199,7 @@ export interface LolaSettings {
   activeProject: string;
   projects: string[];
   skills: Array<{ id: string; name: string; description: string; enabled: boolean }>;
+  managerInstelling?: ManagerInstelling;
 }
 
 export interface StatusResponse {
