@@ -1,0 +1,99 @@
+{
+ "tijd": 1798515365044,
+ "pct": 71.2,
+ "klaar": 9,
+ "totaal": 13,
+ "stappen": [
+  {
+   "naam": "1: AI-programma starten",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "4: toestemming",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "5a: takenlijst",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "6a: Nederlandse stemmen",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "8a: wanneer een ronde mag",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "6b: stemmen kiezen en onderbreken",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "2: Claude op stoel 1",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "8b: rondes laten lopen",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "5b: taken uitdelen",
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "5c: alles aan Lola koppelen",
+   "zin": "wordt gebouwd",
+   "p": 25,
+   "fase": 1,
+   "wie": "kilo-auto"
+  },
+  {
+   "naam": "7: meekijken",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  },
+  {
+   "naam": "12: tabblad met je apps",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  },
+  {
+   "naam": "9: stresstest",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  }
+ ]
+}
