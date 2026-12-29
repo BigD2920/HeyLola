@@ -161,6 +161,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   reducedMotion: false,
   showMascot: true,
   voiceSpeed: 1.0,
+  voiceId: null,
   pauseMs: 1200,
   wakeWordEnabled: false,
   ttsEnabled: true,
