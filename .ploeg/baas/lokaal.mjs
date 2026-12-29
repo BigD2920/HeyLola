@@ -17,8 +17,8 @@ const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim
 const gedaan = js("lokaal-gedaan.json", { gezien: {}, goed: 0, mis: 0, herstarts: 0, nr: 0 }), bewaar = () => writeFileSync(`${hier}\\lokaal-gedaan.json`, JSON.stringify(gedaan));
 
 // --- stand en pauze ---
-let zin = "start op", pauze = "", temp = 0, stroom = true, hoogste = 0, rustVanaf = 0, stopVanaf = 0, laatsteToken = Date.now(), vraagLoopt = false, snelheid = 0, herstartOp = js("lokaal.json", {}).herstartOp ?? 0, ollama;
-const stand = () => writeFileSync(`${hier}\\lokaal.json`, JSON.stringify({ tijd: Date.now(), pid: process.pid, ollama: ollama?.pid ?? 0, herstartOp, zin: pauze ? `pauze, ${pauze}` : `${zin}, ${gedaan.goed} tests klaar${Date.now() - herstartOp < 3600_000 ? `. Liep vast, herstart om ${new Date(herstartOp).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}` : ""}`, pauze: Boolean(pauze), vraagLoopt, laatsteToken, snelheid, temp, hoogste, rustVanaf, stopVanaf, goed: gedaan.goed, herstarts: gedaan.herstarts }));
+let zin = "start op", pauze = "", temp = 0, stroom = true, hoogste = 0, rustVanaf = 0, stopVanaf = 0, antwoord = js("lokaal.json", {}).antwoord ?? 0, laatsteToken = Date.now(), vraagLoopt = false, snelheid = 0, herstartOp = js("lokaal.json", {}).herstartOp ?? 0, ollama;
+const stand = () => writeFileSync(`${hier}\\lokaal.json`, JSON.stringify({ tijd: Date.now(), pid: process.pid, ollama: ollama?.pid ?? 0, herstartOp, zin: pauze ? `pauze, ${pauze}` : `${zin}, ${gedaan.goed} tests klaar${Date.now() - herstartOp < 3600_000 ? `. Liep vast, herstart om ${new Date(herstartOp).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}` : ""}`, pauze: Boolean(pauze), vraagLoopt, laatsteToken, antwoord, snelheid, temp, hoogste, rustVanaf, stopVanaf, goed: gedaan.goed, herstarts: gedaan.herstarts }));
 function meet() {
   const k = meetKoeling(); temp = k.temp; hoogste = k.hoogste; rustVanaf = k.rust; stopVanaf = k.stop;
   pauze = existsSync(`${hier}\\lokaal.pauze`) ? "uitgezet" : !stroom ? "op batterij" : k.pauze ? k.pauze : freemem() < 7e8 ? "te weinig geheugen" : "";
@@ -50,7 +50,7 @@ async function vraag(berichten, max = 3600) {
   try {
     const r = await fetch(`${URL}/api/chat`, { method: "POST", signal: stop.signal, body: JSON.stringify({ model: MODEL, messages: berichten, stream: true, think: false, keep_alive: "15m", options: { num_ctx: 12288, num_predict: max, temperature: 0.3 } }) });
     if (!r.ok) throw new Error(`Ollama antwoordt ${r.status}: ${(await r.text()).slice(0, 200)}`);
-    let rest = ""; for await (const d of r.body.pipeThrough(new TextDecoderStream())) { laatsteToken = Date.now(); rest += d; const regels = rest.split("\n"); rest = regels.pop(); for (const l of regels) if (l.trim()) { const j = JSON.parse(l); tekst += j.message?.content ?? ""; if (j.eval_count) snelheid = Math.round(j.eval_count / (j.eval_duration / 1e9)); } }
+    let rest = ""; for await (const d of r.body.pipeThrough(new TextDecoderStream())) { laatsteToken = antwoord = Date.now(); rest += d; const regels = rest.split("\n"); rest = regels.pop(); for (const l of regels) if (l.trim()) { const j = JSON.parse(l); tekst += j.message?.content ?? ""; if (j.eval_count) snelheid = Math.round(j.eval_count / (j.eval_duration / 1e9)); } }
     return tekst;
   } catch (e) {
     if (reden === "pauze") return null;

@@ -16,7 +16,7 @@ De bestanden staan in de map `lola` van de bouwploeg op de laptop. Een kopie zon
 
 ## Knoppen
 
-Standaard zie je de balk, de stap van nu met vier vakjes (bouwen, testen, nakijken, samen), de twee managers, de temperatuur en de knoppen. De balk stijgt alleen door echte gebeurtenissen (`status.mjs`) en zakt nooit. Temperatuur: oranje vanaf de rustgrens, rood 3 graden voor de stopgrens. Klik = details. Een rode regel komt er alleen bij een echt probleem. Houd dat zo: nieuwe info hoort bij de details.
+Standaard zie je de balk, de stap van nu met vier vakjes (bouwen, testen, nakijken, samen), een organigram, de temperatuur en de knoppen. Het organigram toont de twee managers en daaronder alleen wie echt leeft (`actief` in `status.json`, `antwoord` in `lokaal.json`), met de tijd sinds het laatste echte antwoord. Na 5 minuten stilte valt een AI weg, behalve als haar opdracht nog loopt. Bij een por slaat er een hamer op een tandwiel, en wie daarna antwoordt licht 20 seconden geel op. De balk stijgt alleen door echte gebeurtenissen (`status.mjs`) en zakt nooit. Temperatuur: oranje vanaf de rustgrens, rood 3 graden voor de stopgrens. Klik = details. Een rode regel komt er alleen bij een echt probleem. Houd dat zo: nieuwe info hoort bij de details.
 
 Groen = aan, grijs = uit. De keuzes staan in `knoppen.json`: `{"por":15,"lokaal":"beide"}`.
 
