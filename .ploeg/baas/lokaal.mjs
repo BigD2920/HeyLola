@@ -3,10 +3,12 @@
 // Vijf goede tests samen gaan naar een andere AI om na te kijken. Een lokale AI keurt nooit iets goed.
 // Pauze: bestand lokaal.pauze (klik in het schermpje), op batterij, te warm of te weinig geheugen. Stand: lokaal.json. De bewaker start dit opnieuw als het hapert.
 import { spawn, spawnSync, execFile } from "node:child_process";
-import { freemem } from "node:os";
+import { createRequire } from "node:module";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { meetKoeling, moetRusten, magVerder } from "./koeling.mjs";
+const { maakBewaker, leesGeheugenAsync, standaardInstPad } = createRequire(import.meta.url)("./geheugen.cjs");
+const geheugen = maakBewaker({ instPad: standaardInstPad() });
 const hier = import.meta.dirname, repo = `${hier}\\repo`, werk = `${hier}\\werk-lokaal`, klaarMap = `${hier}\\lokaal-tests`, NAAM = "qwen-lokaal";
 const MODEL = readFileSync(`${hier}\\lokaal-model.txt`, "utf8").trim(), URL = "http://127.0.0.1:11435", EXE = `${process.env.LOCALAPPDATA}\\Programs\\Ollama\\ollama.exe`;
 const STIL_MS = 90_000, TAAK_MS = 15 * 60_000;
@@ -17,11 +19,23 @@ const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim
 const gedaan = js("lokaal-gedaan.json", { gezien: {}, goed: 0, mis: 0, herstarts: 0, nr: 0 }), bewaar = () => writeFileSync(`${hier}\\lokaal-gedaan.json`, JSON.stringify(gedaan));
 
 // --- stand en pauze ---
-let zin = "start op", pauze = "", temp = 0, stroom = true, hoogste = 0, rustVanaf = 0, stopVanaf = 0, antwoord = js("lokaal.json", {}).antwoord ?? 0, laatsteToken = Date.now(), vraagLoopt = false, snelheid = 0, herstartOp = js("lokaal.json", {}).herstartOp ?? 0, ollama;
+let zin = "start op", pauze = "", hardPauze = "", gehKrap = false, gehReden = "", gehBezig = false, temp = 0, stroom = true, hoogste = 0, rustVanaf = 0, stopVanaf = 0, antwoord = js("lokaal.json", {}).antwoord ?? 0, laatsteToken = Date.now(), vraagLoopt = false, snelheid = 0, herstartOp = js("lokaal.json", {}).herstartOp ?? 0, ollama;
 const stand = () => writeFileSync(`${hier}\\lokaal.json`, JSON.stringify({ tijd: Date.now(), pid: process.pid, ollama: ollama?.pid ?? 0, herstartOp, zin: pauze ? `pauze, ${pauze}` : `${zin}, ${gedaan.goed} tests klaar${Date.now() - herstartOp < 3600_000 ? `. Liep vast, herstart om ${new Date(herstartOp).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}` : ""}`, pauze: Boolean(pauze), vraagLoopt, laatsteToken, antwoord, snelheid, temp, hoogste, rustVanaf, stopVanaf, goed: gedaan.goed, herstarts: gedaan.herstarts }));
+async function meetGeheugen() {
+  if (gehBezig) return;
+  gehBezig = true;
+  try {
+    const r = geheugen.verwerk(await leesGeheugenAsync());
+    gehKrap = r.krap; gehReden = r.reden;
+  } catch {
+    const r = geheugen.verwerk({ ok: false });
+    gehKrap = r.krap; gehReden = r.reden;
+  } finally { gehBezig = false; }
+}
 function meet() {
   const k = meetKoeling(); temp = k.temp; hoogste = k.hoogste; rustVanaf = k.rust; stopVanaf = k.stop;
-  pauze = existsSync(`${hier}\\lokaal.pauze`) ? "uitgezet" : !stroom ? "op batterij" : k.pauze ? k.pauze : freemem() < 7e8 ? "te weinig geheugen" : "";
+  hardPauze = existsSync(`${hier}\\lokaal.pauze`) ? "uitgezet" : !stroom ? "op batterij" : k.pauze ? k.pauze : "";
+  pauze = hardPauze || (gehKrap ? (gehReden.includes("niet leesbaar") ? "geheugen niet leesbaar" : "te weinig geheugen") : "");
   try { stand(); } catch { /* volgende keer */ }
 }
 const meetStroom = () => execFile("powershell.exe", ["-NoProfile", "-Command", "(Get-CimInstance Win32_Battery | select -First 1).BatteryStatus"], { windowsHide: true, timeout: 20_000 }, (e, uit) => { if (!e && uit.trim()) stroom = uit.trim() !== "1"; });
@@ -46,7 +60,7 @@ async function rust() { // korte rust tussen twee opdrachten, het model blijft g
 async function vraag(berichten, max = 3600) {
   await rust(); if (pauze) return null;
   const stop = new AbortController(); let tekst = "", reden = ""; laatsteToken = Date.now(); vraagLoopt = true; const begin = Date.now();
-  const kijk = setInterval(() => { if (pauze) reden = "pauze"; else if (Date.now() - laatsteToken > (tekst ? STIL_MS : 2 * STIL_MS)) reden = "stil"; else if (Date.now() - begin > 6 * 60_000) reden = "te lang"; if (reden) stop.abort(); }, 1000);
+  const kijk = setInterval(() => { if (hardPauze) reden = "pauze"; else if (Date.now() - laatsteToken > (tekst ? STIL_MS : 2 * STIL_MS)) reden = "stil"; else if (Date.now() - begin > 6 * 60_000) reden = "te lang"; if (reden) stop.abort(); }, 1000);
   try {
     const r = await fetch(`${URL}/api/chat`, { method: "POST", signal: stop.signal, body: JSON.stringify({ model: MODEL, messages: berichten, stream: true, think: false, keep_alive: "15m", options: { num_ctx: 12288, num_predict: max, temperature: 0.3 } }) });
     if (!r.ok) throw new Error(`Ollama antwoordt ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -142,7 +156,7 @@ function lever() {
 
 const ander = js("lokaal-pid.json", {}).pid; // nooit twee tegelijk
 if (ander && ander !== process.pid && /node/i.test(spawnSync("tasklist", ["/FI", `PID eq ${ander}`, "/NH"], { encoding: "utf8", windowsHide: true }).stdout) && Date.now() - eerder < 60_000) process.exit(0);
-writeFileSync(`${hier}\\lokaal-pid.json`, JSON.stringify({ pid: process.pid })); setInterval(meet, 5000); setInterval(meetStroom, 45_000); meetStroom(); meet();
+writeFileSync(`${hier}\\lokaal-pid.json`, JSON.stringify({ pid: process.pid })); setInterval(meet, 5000); setInterval(meetStroom, 45_000); setInterval(meetGeheugen, 15_000); meetStroom(); await meetGeheugen(); meet();
 log("start"); await startOllama(); let vrij = false;
 while (!existsSync(`${hier}\\baas.stop`)) {
   try {

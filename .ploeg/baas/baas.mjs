@@ -1,7 +1,10 @@
 // Ploegbaas voor Hey Lola: deelt taken uit in Orchestrator, controleert zelf, laat een andere AI-familie nakijken,
 // voegt goed werk samen in ploeg/samen en pusht. Mergen naar main doet hij nooit. Stand: staat.json, verslag: verslag.md
-import { freemem } from "node:os";
+import { createRequire } from "node:module";
 import { schrijfStatus } from "./status.mjs";
+const { maakBewaker, standaardInstPad } = createRequire(import.meta.url)("./geheugen.cjs");
+const geheugen = maakBewaker({ instPad: standaardInstPad(), cacheMs: 5000 });
+let laatsteGehLog = 0;
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -199,7 +202,7 @@ async function kijkNa(taakId, taak, bouwer, map) {
   const keur = `${hier}\\oordelen\\manager-${taakId}.md`; // een manager (Claude, Antigravity) die zelf nakeek, legt hier zijn oordeel met de vingerafdruk van de code. Klopt die niet meer, dan telt het niet.
   const vanManager = () => { try { const o = readFileSync(keur, "utf8"), [, wie, v] = /^MANAGER (\S+) VINGER (\w+)/.exec(o) ?? []; if (v !== vinger(map)) return null; log(`${taakId}: oordeel van manager ${wie}`); const tekst = o.split("\n").slice(1).join("\n").trim(); return { lid: { id: wie, model: wie, familie: wie }, goed: /^\W*GOED/i.test(tekst), tekst }; } catch { return null; } };
   for (let k = 0; k < 12; k++) {
-    let lid; for (;;) { const m = vanManager(); if (m) return m; if ((lid = vrij(makers(taakId, staat.taken[taakId]?.sessie, bouwer)))) break; await slaap(15_000); }
+    let lid; for (;;) { const m = vanManager(); if (m) return m; if (!geheugen.krap() && (lid = vrij(makers(taakId, staat.taken[taakId]?.sessie, bouwer)))) break; await slaap(15_000); }
     bezig.set(lid.id, `nakijken ${taakId}`);
     try {
       const tak = `ploeg/nakijken-${taakId}-${Date.now().toString(36).slice(-4)}`; // momentopname: de nakijker werkt in een eigen kopie
@@ -349,7 +352,9 @@ while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
     if (taak.extra && [...lopend].some((i) => i !== id && !ext[i])) continue; // de gratis limieten gaan eerst naar nakijken en echte stappen
     const wachtend = Object.entries(staat.taken).filter(([i, t]) => t.stand === "nakijken" && ![...bezig.values()].includes(`nakijken ${i}`)).length;
     if (wachtend && ploeg().filter((l) => !(staat.pauze[l.id] > Date.now()) && !bezig.has(l.id)).length <= wachtend * 2) continue; // nakijken gaat voor op nieuw bouwen, met reserve voor een tweede nakijker
-    if (bezig.size >= TEGELIJK || (bezig.size >= 4 && freemem() < 1.2e9)) continue; // te weinig geheugen: niet nog meer AI starten
+    const g = geheugen.meet(false);
+    if (g.krap) { if (Date.now() - laatsteGehLog > 300_000) { laatsteGehLog = Date.now(); log(`geheugenrem: geen nieuwe AI gestart (${g.reden})`); } continue; }
+    if (bezig.size >= TEGELIJK) continue;
     const zelf = !enkelLokaal() && staat.taken[id]?.hervat && ploeg().find((l) => l.id === staat.taken[id].wie && !bezig.has(l.id) && !(staat.pauze[l.id] > Date.now()));
     // Schreven er al drie aan mee, geef het dan aan een van hen: zo blijft er altijd iemand over die mag nakijken.
     const mee = staat.taken[id]?.makers ?? [], over = ploeg().filter((l) => !mee.includes(l.id));
