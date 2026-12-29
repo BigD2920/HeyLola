@@ -13,6 +13,15 @@ const taken = Object.keys(js("taken.json", {})), st = js("staat.json", { taken: 
 if (taken.length && taken.every((id) => st[id]?.stand === "klaar")) process.exit(0); // alles af
 const pids = ps("Get-CimInstance Win32_Process -Filter \"name='node.exe'\" | ? {$_.CommandLine -match '\\bbaas\\.mjs'} | % ProcessId").split(/\s+/).filter(Boolean);
 let oud = Infinity; try { oud = (Date.now() - statSync(`${hier}\\verslag.md`).mtimeMs) / 60_000; } catch { /* nog geen verslag */ }
+// Orchestrator: elk uur "ga verder" naar stilliggende AI's buiten de ploeg (Kiro, Antigravity, Codex). Vraagt een online manager erom (refs/por/vraag), dan meteen en naar iedereen.
+try {
+  const sf = "https://github.com/BigD2920/softwarefabriek.git", por = `${process.env.USERPROFILE}\\ao\\porren.js`, git = (...a) => spawnSync("git", a, { encoding: "utf8", windowsHide: true, timeout: 30_000, cwd: `${hier}\\repo` });
+  const vraag = /refs\/por\/vraag/.test(git("ls-remote", sf, "refs/por/vraag").stdout ?? ""), laatst = js("por.json", { t: 0 }).t;
+  if (existsSync(por) && (vraag || Date.now() - laatst > 3600_000)) {
+    writeFileSync(`${hier}\\por.json`, JSON.stringify({ t: Date.now() })); if (vraag) git("push", "-q", sf, ":refs/por/vraag");
+    spawnSync(process.execPath, ["--no-warnings", por, ...(vraag ? [] : ["--zonder-ploeg"])], { windowsHide: true, timeout: 200_000, stdio: "ignore" }); log(`Orchestrator aangesproken${vraag ? " op vraag van de manager" : ""}`);
+  }
+} catch (e) { log(`aanspreken lukte niet: ${e.message}`); }
 if (pids.length === 1 && oud < 10) process.exit(0);
 const vorige = js("bewaker.json", { keren: [] }).keren.filter((t) => Date.now() - t < 3600_000);
 if (vorige.length >= 6 && Date.now() - Math.max(...vorige) < 9 * 60_000) process.exit(0); // crasht hij telkens, dan om de tien minuten opnieuw proberen, nooit opgeven

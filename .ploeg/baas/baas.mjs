@@ -21,7 +21,7 @@ const vast = [
 const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim(), "i");
 const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const vandaag = () => new Date().toISOString().slice(0, 10);
-const ploeg = () => { const d = js("deelname.json", {}); return js("ploeg.json", []).filter((l) => d[l.id]?.dag === vandaag()); }; // eerst sitrep en denktank, dan pas Hey Lola
+const ploeg = () => { const d = js("deelname.json", {}); return js("ploeg.json", []).filter((l) => d[l.id]?.dag); }; // eerst sitrep en denktank, dan pas Hey Lola
 const pad = `${hier}\\staat.json`;
 const staat = existsSync(pad) ? JSON.parse(readFileSync(pad, "utf8")) : { taken: {}, pauze: {}, punten: {} };
 const bewaar = () => {
@@ -324,7 +324,7 @@ for (const arg of process.argv.slice(2)) { const [id, lid, s] = arg.split("="); 
 const eind = Date.now() + 6 * 24 * 3600_000;
 while (Date.now() < eind && !existsSync(`${hier}\\baas.stop`)) {
   const taken = lees();
-  if ((staat.deelname !== vandaag() || Date.now() - (staat.deelnameTijd ?? 0) > 3 * 3600_000) && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore" }).unref(); }
+  if (staat.deelname !== vandaag() && !existsSync(`${hier}\\deelname.uit`)) { staat.deelname = vandaag(); staat.deelnameTijd = Date.now(); spawn("node", ["deelname.mjs"], { cwd: hier, windowsHide: true, stdio: "ignore" }).unref(); }
   const open = Object.entries(taken).filter(([id, t]) => !lopend.has(id) && !["klaar", "VASTGELOPEN"].includes(staat.taken[id]?.stand) && t.na.every((n) => staat.taken[n]?.stand === "klaar"));
   if (Date.now() - (laatsteTakken ?? 0) > 120_000) { // programma's die online werken, claimen een taak met een tak ai/<naam>/<taak> op GitHub
     laatsteTakken = Date.now(); const e = js("extern.json", {}); let nieuw = false;
