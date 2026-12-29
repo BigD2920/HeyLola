@@ -19,7 +19,7 @@ const MAX_RONDES_PER_DAG = 3;
 const MIN_BRUIKBARE_FAMILIES = 2;
 const MIN_NA_VRAAG_MS = 5 * 60_000;
 
-function lokaleDag(nu: Date): string {
+export function lokaleDag(nu: Date): string {
   const jaar = String(nu.getFullYear()).padStart(4, '0');
   const maand = String(nu.getMonth() + 1).padStart(2, '0');
   const dag = String(nu.getDate()).padStart(2, '0');
@@ -96,4 +96,96 @@ export function volgendeControle(nu: Date, stand: RondeStand): Date | null {
   }
 
   return kandidaat;
+}
+
+export interface AchtergrondTimer {
+  unref?: () => void;
+  annuleer?: () => void;
+}
+
+export interface AchtergrondOmgeving {
+  nu: () => Date;
+  stand: (nu: Date) => RondeStand;
+  voerRondeUit: () => Promise<unknown>;
+  plan: (vertragingMs: number, taak: () => void) => AchtergrondTimer;
+  meld?: (tekst: string) => void;
+}
+
+export interface AchtergrondUitkomst {
+  rondeGestart: boolean;
+  reden: string;
+  volgendeMs: number;
+}
+
+const MAX_WACHT_MS = 60_000;
+const MIN_WACHT_MS = 1_000;
+
+function wachtMs(nu: Date, volgende: Date | null): number {
+  if (!volgende) return MAX_WACHT_MS;
+  const verschil = volgende.getTime() - nu.getTime();
+  return Math.min(MAX_WACHT_MS, Math.max(MIN_WACHT_MS, verschil));
+}
+
+/** Eén timer-tik: kijkt of een achtergrondronde mag en voert die dan echt uit. */
+export async function achtergrondControle(omgeving: AchtergrondOmgeving): Promise<AchtergrondUitkomst> {
+  const nu = omgeving.nu();
+  const stand = omgeving.stand(nu);
+  const beslissing = magRonde(nu, stand);
+  if (!beslissing.mag) {
+    return {
+      rondeGestart: false,
+      reden: beslissing.reden,
+      volgendeMs: wachtMs(nu, volgendeControle(nu, stand)),
+    };
+  }
+
+  try {
+    await omgeving.voerRondeUit();
+  } catch (fout) {
+    const melding = fout instanceof Error ? fout.message : String(fout);
+    omgeving.meld?.(`Achtergrondronde gestopt: ${melding}`);
+    const na = omgeving.nu();
+    return {
+      rondeGestart: false,
+      reden: melding,
+      volgendeMs: wachtMs(na, volgendeControle(na, omgeving.stand(na))),
+    };
+  }
+
+  const na = omgeving.nu();
+  omgeving.meld?.('Achtergrondronde uitgevoerd');
+  return {
+    rondeGestart: true,
+    reden: 'ronde uitgevoerd',
+    volgendeMs: wachtMs(na, volgendeControle(na, omgeving.stand(na))),
+  };
+}
+
+/**
+ * Start de achtergrondronde-timer. De timer krijgt unref(), zodat hij het
+ * afsluiten van de server nooit tegenhoudt. De teruggegeven functie stopt hem.
+ */
+export function startAchtergrondRondes(omgeving: AchtergrondOmgeving): () => void {
+  let gestopt = false;
+  let timer: AchtergrondTimer | undefined;
+
+  const tik = async () => {
+    if (gestopt) return;
+    const uitkomst = await achtergrondControle(omgeving);
+    if (gestopt) return;
+    timer = omgeving.plan(uitkomst.volgendeMs, () => {
+      void tik();
+    });
+    timer.unref?.();
+  };
+
+  timer = omgeving.plan(0, () => {
+    void tik();
+  });
+  timer.unref?.();
+
+  return () => {
+    gestopt = true;
+    timer?.annuleer?.();
+  };
 }
