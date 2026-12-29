@@ -122,7 +122,7 @@ function Teken {
   $n = Lees 'status.json'; if ($n) { $script:st = $n }; $s = $script:st; $l = Lees 'lokaal.json'; $p = Lees 'por.json'
   $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $lUit = $script:kn.lokaal -eq 'uit'; $lOud = -not $l -or ($ms - $l.tijd) -gt 60000
   KleurKnop 'PorKnop' ($script:kn.por -gt 0); KleurKnop 'LokaalKnop' (-not $lUit -and -not $lOud)
-  if ($p.bezig -and $p.t -ne $script:porZag -and $ms - $p.t -lt 15000 -and $ms - $script:porStart -gt 15000) { Mep }; $script:porZag = $p.t # ook als het vanzelf gebeurt
+  if ($p.t -and $null -ne $script:porZag -and $p.t -ne $script:porZag -and -not $script:porBezig -and $ms - $p.t -lt 15000 -and $ms - $script:porStart -gt 15000) { Mep }; if ($p.t) { $script:porZag = $p.t; $script:porBezig = [bool]$p.bezig } # ook als het vanzelf gebeurt
   if (-not $s) { $d.Kop.Text = 'Hey Lola'; $d.Leven.Text = 'Wacht op de ploeg'; return }
   $sec = [Math]::Max(0, [int](($ms - $s.laatste) / 1000)); $dood = ($ms - $s.tijd) -gt 90000
   $duur = if ($sec -lt 60) { 'net' } elseif ($sec -lt 5400) { "$([int]($sec / 60)) min geleden" } else { "$([int]($sec / 3600)) uur geleden" }
