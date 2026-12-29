@@ -1,7 +1,7 @@
 ﻿# Klein statusschermpje van Hey Lola: altijd bovenop, neemt nooit de focus, onthoudt zijn plaats. Klik = meer of minder. Slepen = verplaatsen. Kruisje = sluiten.
 $nieuw = $false; $slot = New-Object Threading.Mutex($true, 'HeyLolaSchermpje', [ref]$nieuw); if (-not $nieuw) { exit }
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class NA{[DllImport("user32.dll")]public static extern int GetWindowLong(IntPtr h,int i);[DllImport("user32.dll")]public static extern int SetWindowLong(IntPtr h,int i,int v);[DllImport("kernel32.dll")]public static extern uint SetThreadExecutionState(uint s);}'
+Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class NA{[DllImport("user32.dll")]public static extern int GetWindowLong(IntPtr h,int i);[DllImport("user32.dll")]public static extern int SetWindowLong(IntPtr h,int i,int v);[DllImport("kernel32.dll")]public static extern uint SetThreadExecutionState(uint s);[StructLayout(LayoutKind.Sequential)]public struct M{public uint len,load;public ulong tot,vrij,a,b,c,d,e;}[DllImport("kernel32.dll")]static extern bool GlobalMemoryStatusEx(ref M m);public static ulong[] Ram(){M m=new M();m.len=(uint)Marshal.SizeOf(typeof(M));return GlobalMemoryStatusEx(ref m)?new ulong[]{m.tot-m.vrij,m.tot}:new ulong[]{0,0};}}'
 $hier = $PSScriptRoot; $plek = "$hier\schermpje.json"; $script:groot = $false; $script:vorig = ''; $script:zag = Get-Date; $script:st = $null; $script:wakker = $true; $script:dicht = $false
 [xml]$x = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Hey Lola" Width="300" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent" Topmost="True" ShowActivated="False" ShowInTaskbar="False" ResizeMode="NoResize" FontFamily="Segoe UI">
@@ -17,7 +17,7 @@ $hier = $PSScriptRoot; $plek = "$hier\schermpje.json"; $script:groot = $false; $
  <Border Name="Rand" CornerRadius="10" Background="#FF1B1E27" BorderBrush="#3A4152" BorderThickness="1" Padding="12,8,12,10">
   <StackPanel>
    <StackPanel.RenderTransform><TranslateTransform x:Name="Schud"/></StackPanel.RenderTransform>
-   <DockPanel><TextBlock Name="Sluit" DockPanel.Dock="Right" Text="&#x2715;" Foreground="#8C95A8" FontSize="12" Padding="8,0,0,0" Cursor="Hand" Background="Transparent"/><TextBlock Name="Graden" DockPanel.Dock="Right" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/><Path Name="Meter" DockPanel.Dock="Right" Width="9" Height="15" Stretch="Uniform" Margin="0,0,4,0" VerticalAlignment="Center" Visibility="Collapsed" Data="M4,1 A2,2 0 0 1 8,1 L8,9 A4,4 0 1 1 4,9 Z"/><TextBlock Name="Kop" Foreground="White" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+   <DockPanel><TextBlock Name="Sluit" DockPanel.Dock="Right" Text="&#x2715;" Foreground="#8C95A8" FontSize="12" Padding="8,0,0,0" Cursor="Hand" Background="Transparent"/><TextBlock Name="Graden" DockPanel.Dock="Right" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/><Path Name="Meter" DockPanel.Dock="Right" Width="9" Height="15" Stretch="Uniform" Margin="0,0,4,0" VerticalAlignment="Center" Visibility="Collapsed" Data="M4,1 A2,2 0 0 1 8,1 L8,9 A4,4 0 1 1 4,9 Z"/><TextBlock Name="Ram" DockPanel.Dock="Right" FontSize="11" FontWeight="SemiBold" Margin="0,0,9,0" VerticalAlignment="Center" ToolTip="Werkgeheugen in gebruik"/><TextBlock Name="Kop" Foreground="White" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
    <DockPanel Margin="0,6,0,6"><TextBlock Name="Pct" DockPanel.Dock="Right" Width="46" TextAlignment="Right" Foreground="White" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/><Grid Height="10"><Border Background="#343A4A" CornerRadius="5"/><Border Name="Balk" Background="#4CC38A" CornerRadius="5" HorizontalAlignment="Left" Width="10"/></Grid></DockPanel>
    <TextBlock Name="Leven" Foreground="#D5DAE5" FontSize="12" TextTrimming="CharacterEllipsis"/>
    <UniformGrid Name="Fasen" Columns="4" Margin="0,6,-4,0"/>
@@ -41,7 +41,7 @@ $hier = $PSScriptRoot; $plek = "$hier\schermpje.json"; $script:groot = $false; $
  </Border>
 </Window>
 '@
-$w = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $x)); $d = @{}; foreach ($n in 'Rand', 'Sluit', 'Pct', 'Kop', 'Balk', 'Leven', 'Graden', 'Meter', 'Fasen', 'Managers', 'Lijnen', 'Team', 'AlarmVak', 'Alarm', 'Pijl', 'PorKnop', 'Wakker', 'LokaalKnop', 'Opties', 'Meer') { $d[$n] = $w.FindName($n) }
+$w = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $x)); $d = @{}; foreach ($n in 'Rand', 'Sluit', 'Pct', 'Kop', 'Balk', 'Leven', 'Graden', 'Meter', 'Ram', 'Fasen', 'Managers', 'Lijnen', 'Team', 'AlarmVak', 'Alarm', 'Pijl', 'PorKnop', 'Wakker', 'LokaalKnop', 'Opties', 'Meer') { $d[$n] = $w.FindName($n) }
 $kleur = { param($h) (New-Object Windows.Media.BrushConverter).ConvertFromString($h) }
 $vak = [Windows.SystemParameters]::WorkArea; $w.Left = $vak.Right - 312; $w.Top = $vak.Bottom - 110
 try { $p = Get-Content $plek -Raw -ErrorAction Stop | ConvertFrom-Json; $script:groot = [bool]$p.groot; if ($null -ne $p.wakker) { $script:wakker = [bool]$p.wakker }; if ($null -ne $p.x -and $p.x -ge 0 -and $p.x -lt $vak.Right - 60 -and $p.y -ge 0 -and $p.y -lt $vak.Bottom - 40) { $w.Left = $p.x; $w.Top = $p.y } } catch { }
@@ -123,6 +123,7 @@ function Teken {
   $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $lUit = $script:kn.lokaal -eq 'uit'; $lOud = -not $l -or ($ms - $l.tijd) -gt 60000
   KleurKnop 'PorKnop' ($script:kn.por -gt 0); KleurKnop 'LokaalKnop' (-not $lUit -and -not $lOud)
   if ($p.t -and $null -ne $script:porZag -and $p.t -ne $script:porZag -and -not $script:porBezig -and $ms - $p.t -lt 15000 -and $ms - $script:porStart -gt 15000) { Mep }; if ($p.t) { $script:porZag = $p.t; $script:porBezig = [bool]$p.bezig } # ook als het vanzelf gebeurt
+  $ram = [NA]::Ram(); if ($ram[1]) { $d.Ram.Text = "$(($ram[0] / 1GB).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture).Replace('.', ','))/$(($ram[1] / 1GB).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture).Replace('.', ',')) GB"; $vol = $ram[0] / $ram[1]; $d.Ram.Foreground = & $kleur $(if ($vol -ge 0.92) { '#FF6B61' } elseif ($vol -ge 0.8) { '#F0A33E' } else { '#4CC38A' }) } # oranje vanaf 80%, rood vanaf 92%
   if (-not $s) { $d.Kop.Text = 'Hey Lola'; $d.Leven.Text = 'Wacht op de ploeg'; return }
   $sec = [Math]::Max(0, [int](($ms - $s.laatste) / 1000)); $dood = ($ms - $s.tijd) -gt 90000
   $duur = if ($sec -lt 60) { 'net' } elseif ($sec -lt 5400) { "$([int]($sec / 60)) min geleden" } else { "$([int]($sec / 3600)) uur geleden" }
@@ -142,7 +143,7 @@ function Teken {
   TekenOrg $s $l $dood
   $sleutel = "$fase|$nu|$k|$($alarm -join ';')|$($s.pct)|$($s.klaar)|$($script:groot)|" + $(if ($script:groot) { "$lokaal|$por|$g|$duur|$($s.bezig)|$($s.rust)|$($s.fouten)|$($s.managers | ConvertTo-Json -Compress)|$($s.stappen | ConvertTo-Json -Compress)|$($script:kn.lokaal)|$($script:kn.por)" })
   if ($sleutel -eq $script:vorig) { return }; $script:vorig = $sleutel
-  $d.Kop.Text = "Hey Lola   $($s.klaar) van $($s.totaal) klaar"; $d.Pct.Text = "$(([double]$s.pct).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture).Replace('.', ','))%"; $d.Balk.Width = [Math]::Max(10, 228 * $s.pct / 100); TekenFasen $fase; $d.Balk.Background = & $kleur $k; $d.Leven.Text = $nu
+  $d.Kop.Text = "Hey Lola   $($s.klaar) van $($s.totaal)"; $d.Pct.Text = "$(([double]$s.pct).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture).Replace('.', ','))%"; $d.Balk.Width = [Math]::Max(10, 228 * $s.pct / 100); TekenFasen $fase; $d.Balk.Background = & $kleur $k; $d.Leven.Text = $nu
   $d.Alarm.Text = $alarm -join [Environment]::NewLine; $d.AlarmVak.Visibility = if ($alarm.Count) { 'Visible' } else { 'Collapsed' }
   $d.Pijl.Text = if ($script:groot) { 'minder' } else { 'details' }
   $d.Meer.Children.Clear()

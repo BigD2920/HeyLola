@@ -18,6 +18,8 @@ De bestanden staan in de map `lola` van de bouwploeg op de laptop. Een kopie zon
 
 Standaard zie je de balk, de stap van nu met vier vakjes (bouwen, testen, nakijken, samen), een organigram, de temperatuur en de knoppen. Het organigram toont de twee managers en daaronder alleen wie echt leeft (`actief` in `status.json`, `antwoord` in `lokaal.json`), met de tijd sinds het laatste echte antwoord. Na 5 minuten stilte valt een AI weg, behalve als haar opdracht nog loopt. Bij een por slaat er een hamer op een tandwiel, en wie daarna antwoordt licht 20 seconden geel op. De balk stijgt alleen door echte gebeurtenissen (`status.mjs`) en zakt nooit. Temperatuur: oranje vanaf de rustgrens, rood 3 graden voor de stopgrens. Klik = details. Een rode regel komt er alleen bij een echt probleem. Houd dat zo: nieuwe info hoort bij de details.
 
+Naast de graden staat het werkgeheugen in gebruik (oranje vanaf 80%, rood vanaf 92%), gelezen door het schermpje zelf. `stand.mjs` zet de voortgang voor andere pc's op tak `ploeg/stand` (`stand.json`), alleen bij een verandering en hoogstens elke 10 minuten.
+
 Groen = aan, grijs = uit. De keuzes staan in `knoppen.json`: `{"por":15,"lokaal":"beide"}`.
 
 - **Por**: Nu, Uit, 15, 30 of 60 minuten. `por-nu.mjs` roept de porstok op (`ao\porren.js`, bron: softwarefabriek `scripts/ploeg/porren.cjs`). Wie bezig is of op zijn limiet zit, krijgt niets. De laatste keer staat in `por.json`, het volledige verslag in `ao\porren.log`, de stand per aanbieder in `ao\aanbieders.json`.

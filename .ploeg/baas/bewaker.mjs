@@ -14,6 +14,7 @@ const taken = Object.keys(js("taken.json", {})), st = js("staat.json", { taken: 
 const af = taken.length && taken.every((id) => st[id]?.stand === "klaar"), knop = js("knoppen.json", { por: 15, lokaal: "beide" }), enkel = knop.lokaal === "enkel"; // af = Hey Lola is klaar, dan blijft alleen porren over
 const pids = ps("Get-CimInstance Win32_Process -Filter \"name='node.exe'\" | ? {$_.CommandLine -match '\\bbaas\\.mjs'} | % ProcessId").split(/\s+/).filter(Boolean);
 let oud = Infinity; try { oud = (Date.now() - statSync(`${hier}\\verslag.md`).mtimeMs) / 60_000; } catch { /* nog geen verslag */ }
+spawnSync(process.execPath, [`${hier}\\stand.mjs`], { windowsHide: true, timeout: 150_000, stdio: "ignore" }); // stand voor de andere pc, tak ploeg/stand
 // Orchestrator: elk uur "ga verder" naar stilliggende AI's buiten de ploeg (Kiro, Antigravity, Codex). Vraagt een online manager erom (refs/por/vraag), dan meteen en naar iedereen.
 try {
   const sf = "https://github.com/BigD2920/softwarefabriek.git", por = `${process.env.USERPROFILE}\\ao\\porren.js`, git = (...a) => spawnSync("git", a, { encoding: "utf8", windowsHide: true, timeout: 30_000, cwd: `${hier}\\repo` });
