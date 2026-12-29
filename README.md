@@ -23,9 +23,9 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Snel antwoord, denktank, groot werk met controle | Gebouwd. Getest met nagebootste AI's, nog niet met echte sleutels |
 | Doorschuiven als een AI uitvalt of aan haar limiet zit | Gebouwd en getest met nagebootste AI's |
 | Scorebord (Citrep) | Alleen echte oordelen, altijd van een andere AI-familie. Rondes start je zelf |
-| Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. De browser kan je stem naar zijn eigen spraakdienst sturen |
+| Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. Nederlandse stemmen kiezen met luisterknop; Lola zwijgt bij praten, "Hey Lola" of "stop". De browser kan je stem naar zijn eigen spraakdienst sturen |
 | Goedkeuringen | Keurt alleen de tekst goed. Lola verstuurt, betaalt en verwijdert niets |
-| Claude en Antigravity als managers | Nog niet. De twee beste gratis AI's vallen in |
+| Claude als manager (plan en controle) | Gebouwd, standaard uit, ingesteld in Instellingen > Managers (schakelaar en dagmaximum 10). Getest met een nagemaakt programma, niet met echte Claude. Antigravity op stoel 2 is nog niet gebouwd; Claude doet de controle zolang hij aan staat |
 | Waakwoord "Hey Lola" | Gebouwd voor een open tabblad, standaard uit. Niet met een echte microfoon getest |
 | Starten met één klik, automatisch opstarten | Gebouwd. Getest op een Windows-machine van GitHub, niet op een gewone pc |
 | Achtergrondrondes, skills | Nog niet. De knoppen staan uit |
@@ -34,13 +34,15 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 
 ```
 scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts → Gemini, Groq, OpenRouter
-                                                  └→ server/db.ts → data/lola.db (SQLite)
+                                             ├→ server/managers.ts → claude -p --output-format text --tools ""
+                                             └→ server/db.ts → data/lola.db (SQLite)
 ```
 
-- `server/lola.ts`: router, denktank, groot werk, scorerondes, risicoregels.
-- `server/ai.ts`: **alle** AI-aanroepen. Het scherm toont altijd de AI die echt antwoordde.
+- `server/lola.ts`: router, denktank, groot werk, scorerondes, risicoregels. In groot werk maakt Claude het plan en, zolang Antigravity niet gebouwd is, de controle; de werker blijft gratis.
+- `server/ai.ts`: gratis AI-aanroepen. Het scherm toont altijd de AI die echt antwoordde, inclusief een invaller.
+- `server/managers.ts`: Claude via één vast programma (`-p --output-format text --tools ""`, vraag via stdin, tijdelijke lege map, 90 seconden). Standalone uit, dagmaximum 10, limiet met pauze tot de genoemde tijd of 1 uur, daarna gratis. De teller zit in SQLite en is atoom voor twee tabbladen.
 - `src/wakeWord.ts`: herkent "Hey Lola". `scripts/start.mjs`: start met één klik.
-- `server/db.ts`: opslag, scorebord, stoelen, noodstop. Modellen staan in `DEFAULT_PROVIDERS`.
+- `server/db.ts`: opslag, scorebord, stoelen, manager-verbruik en -pauzes, noodstop. Modellen staan in `DEFAULT_PROVIDERS`.
 - `data/` blijft op je computer en gaat niet naar GitHub.
 
 ## Regels voor elke AI die meebouwt
