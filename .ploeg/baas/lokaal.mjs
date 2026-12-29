@@ -6,9 +6,10 @@ import { spawn, spawnSync, execFile } from "node:child_process";
 import { freemem } from "node:os";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { meetKoeling, moetRusten, magVerder } from "./koeling.mjs";
 const hier = import.meta.dirname, repo = `${hier}\\repo`, werk = `${hier}\\werk-lokaal`, klaarMap = `${hier}\\lokaal-tests`, NAAM = "qwen-lokaal";
 const MODEL = readFileSync(`${hier}\\lokaal-model.txt`, "utf8").trim(), URL = "http://127.0.0.1:11435", EXE = `${process.env.LOCALAPPDATA}\\Programs\\Ollama\\ollama.exe`;
-const STIL_MS = 90_000, TAAK_MS = 15 * 60_000, HEET = 84, KOEL = 70;
+const STIL_MS = 90_000, TAAK_MS = 15 * 60_000;
 const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const slaap = (ms) => new Promise((r) => setTimeout(r, ms)), log = (s) => appendFileSync(`${hier}\\lokaal.log`, `${new Date().toISOString()} ${s}\n`);
 const git = (map, ...a) => spawnSync("git", ["-C", map, ...a], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
@@ -16,12 +17,11 @@ const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim
 const gedaan = js("lokaal-gedaan.json", { gezien: {}, goed: 0, mis: 0, herstarts: 0, nr: 0 }), bewaar = () => writeFileSync(`${hier}\\lokaal-gedaan.json`, JSON.stringify(gedaan));
 
 // --- stand en pauze ---
-let zin = "start op", pauze = "", temp = 0, stroom = true, wacht = false, laatsteToken = Date.now(), vraagLoopt = false, snelheid = 0, herstartOp = js("lokaal.json", {}).herstartOp ?? 0, ollama;
-const stand = () => writeFileSync(`${hier}\\lokaal.json`, JSON.stringify({ tijd: Date.now(), pid: process.pid, ollama: ollama?.pid ?? 0, herstartOp, zin: pauze ? `pauze, ${pauze}` : `${zin}, ${gedaan.goed} tests klaar${Date.now() - herstartOp < 3600_000 ? `. Liep vast, herstart om ${new Date(herstartOp).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}` : ""}`, pauze: Boolean(pauze), vraagLoopt, laatsteToken, snelheid, temp, goed: gedaan.goed, herstarts: gedaan.herstarts }));
+let zin = "start op", pauze = "", temp = 0, stroom = true, hoogste = 0, rustVanaf = 0, stopVanaf = 0, laatsteToken = Date.now(), vraagLoopt = false, snelheid = 0, herstartOp = js("lokaal.json", {}).herstartOp ?? 0, ollama;
+const stand = () => writeFileSync(`${hier}\\lokaal.json`, JSON.stringify({ tijd: Date.now(), pid: process.pid, ollama: ollama?.pid ?? 0, herstartOp, zin: pauze ? `pauze, ${pauze}` : `${zin}, ${gedaan.goed} tests klaar${Date.now() - herstartOp < 3600_000 ? `. Liep vast, herstart om ${new Date(herstartOp).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}` : ""}`, pauze: Boolean(pauze), vraagLoopt, laatsteToken, snelheid, temp, hoogste, rustVanaf, stopVanaf, goed: gedaan.goed, herstarts: gedaan.herstarts }));
 function meet() {
-  execFile("nvidia-smi", ["--query-gpu=temperature.gpu", "--format=csv,noheader"], { windowsHide: true, timeout: 8000 }, (e, uit) => { if (!e) temp = Number(uit) || temp; });
-  wacht = temp >= HEET || (wacht && temp > KOEL);
-  pauze = existsSync(`${hier}\\lokaal.pauze`) ? "uitgezet" : !stroom ? "op batterij" : wacht ? `te warm (${temp} graden)` : freemem() < 7e8 ? "te weinig geheugen" : "";
+  const k = meetKoeling(); temp = k.temp; hoogste = k.hoogste; rustVanaf = k.rust; stopVanaf = k.stop;
+  pauze = existsSync(`${hier}\\lokaal.pauze`) ? "uitgezet" : !stroom ? "op batterij" : k.pauze ? k.pauze : freemem() < 7e8 ? "te weinig geheugen" : "";
   try { stand(); } catch { /* volgende keer */ }
 }
 const meetStroom = () => execFile("powershell.exe", ["-NoProfile", "-Command", "(Get-CimInstance Win32_Battery | select -First 1).BatteryStatus"], { windowsHide: true, timeout: 20_000 }, (e, uit) => { if (!e && uit.trim()) stroom = uit.trim() !== "1"; });
@@ -39,7 +39,12 @@ async function startOllama(reden) {
   return false;
 }
 const loslaten = () => fetch(`${URL}/api/generate`, { method: "POST", body: JSON.stringify({ model: MODEL, keep_alive: 0 }), signal: AbortSignal.timeout(5000) }).catch(() => {}); // maakt de videokaart vrij
+async function rust() { // korte rust tussen twee opdrachten, het model blijft geladen
+  if (!moetRusten()) return; const oud = zin; zin = "rust even, de videokaart koelt af";
+  while (!magVerder() && !pauze) await slaap(2000); zin = oud;
+}
 async function vraag(berichten, max = 3600) {
+  await rust(); if (pauze) return null;
   const stop = new AbortController(); let tekst = "", reden = ""; laatsteToken = Date.now(); vraagLoopt = true; const begin = Date.now();
   const kijk = setInterval(() => { if (pauze) reden = "pauze"; else if (Date.now() - laatsteToken > (tekst ? STIL_MS : 2 * STIL_MS)) reden = "stil"; else if (Date.now() - begin > 6 * 60_000) reden = "te lang"; if (reden) stop.abort(); }, 1000);
   try {
@@ -87,7 +92,7 @@ const GEVAAR = /child_process|rmSync|rmdir|unlink|\brm\(|process\.(env|exit|kill
 const stuk = (t) => /```(?:ts|typescript|js|javascript)?\s*\n([\s\S]*?)```/.exec(t ?? "")?.[1]?.trim();
 
 async function taak(f) {
-  const begin = Date.now(), bestaand = readdirSync(`${werk}\\tests`).filter((t) => t.endsWith(".test.ts") && t.includes(f.naam)), kap = f.nieuw.trim().slice(0, 60);
+  let begin = Date.now(); const bestaand = readdirSync(`${werk}\\tests`).filter((t) => t.endsWith(".test.ts") && t.includes(f.naam)), kap = f.nieuw.trim().slice(0, 60);
   zin = `zoekt een gat in de tests van ${f.naam}`;
   const zet = (r) => writeFileSync(`${werk}\\${f.pad}`, f.regels.map((x, i) => (i === f.i ? r : x)).join("\n"));
   zet(f.nieuw); const gemerkt = !(await test(...bestaand)).ok; zet(f.oud);
@@ -99,6 +104,7 @@ async function taak(f) {
     { role: "user", content: `Bestand ${f.pad}:\n\`\`\`ts\n${code}\n\`\`\`\n\nBegin van de bestaande tests (zo importeer je en zo maak je hulpdata):\n\`\`\`ts\n${voorbeeld}\n\`\`\`\n\nNiemand merkt het als regel ${f.i + 1}\n  ${f.oud.trim()}\nverandert in\n  ${f.nieuw.trim()}\n\nSchrijf een nieuw testbestand met één of twee korte tests die SLAGEN met de echte regel en FALEN met de veranderde regel. Kies een invoer waarbij beide regels een ander resultaat geven. Importeer alleen wat ${f.pad} echt exporteert, uit '../${f.pad}'. Denk niet hardop en schrijf geen uitleg. Geen netwerk, geen andere programma's starten, geen bestanden buiten een tijdelijke map.` }];
   const naam = `lokaal-${f.naam}-${f.id.slice(0, 6)}.test.ts`, doel = `${werk}\\tests\\${naam}`;
   for (let ronde = 0; ronde < 3 && Date.now() - begin < TAAK_MS; ronde++) {
+    const r0 = Date.now(); await rust(); begin += Date.now() - r0; // rusten telt niet als werktijd
     const a = await vraag(berichten); if (a === null) { rmSync(doel, { force: true }); return pauze ? "pauze" : "stil"; }
     const t = stuk(a); let klacht = "";
     if (!t) klacht = "Ik vond geen codeblok."; else if (GEVAAR.test(t) || PRIVE.test(t)) klacht = `De test gebruikt "${(GEVAAR.exec(t) ?? ["een verboden woord"])[0].trim()}" en dat mag niet. Doe het zonder.`;

@@ -16,12 +16,14 @@ De bestanden staan in de map `lola` van de bouwploeg op de laptop. Een kopie zon
 
 ## Knoppen
 
+Standaard zie je de balk, de stap van nu met vier vakjes (bouwen, testen, nakijken, samen), de twee managers, de temperatuur en de knoppen. De balk stijgt alleen door echte gebeurtenissen (`status.mjs`) en zakt nooit. Temperatuur: oranje vanaf de rustgrens, rood 3 graden voor de stopgrens. Klik = details. Een rode regel komt er alleen bij een echt probleem. Houd dat zo: nieuwe info hoort bij de details.
+
 Groen = aan, grijs = uit. De keuzes staan in `knoppen.json`: `{"por":15,"lokaal":"beide"}`.
 
 - **Por**: Nu, Uit, 15, 30 of 60 minuten. `por-nu.mjs` roept de porstok op (`ao\porren.js`, bron: softwarefabriek `scripts/ploeg/porren.cjs`). Wie bezig is of op zijn limiet zit, krijgt niets. De laatste keer staat in `por.json`, het volledige verslag in `ao\porren.log`, de stand per aanbieder in `ao\aanbieders.json`.
 - **Scherm**: vraagt Windows (SetThreadExecutionState) om scherm en laptop aan te laten. Er wordt geen instelling veranderd en het stopt als het schermpje sluit. Klep dicht = slaapstand: dat regelt Windows, deze knop houdt dat niet tegen.
 - **Lokaal**: Uit (maakt `lokaal.pauze` en de videokaart vrij), Orchestrator + lokaal, of Enkel lokaal. Bij enkel lokaal krijgt geen enkele online AI werk; nakijken wacht. Wie al bezig was, maakt zijn beurt af.
-  De lokale AI pauzeert zelf op batterij, vanaf 84 graden (verder onder 70) en bij te weinig geheugen.
+  De lokale AI pauzeert zelf op batterij en bij te weinig geheugen. `koeling.mjs` houdt de videokaart koel: tussen opdrachten rust ze vanaf 70 graden tot 62, vanaf 79 stopt ze meteen tot 62, en zonder leesbare temperatuur werkt ze niet. Andere grenzen: `koeling.json`, bijvoorbeeld `{"rust":65,"stop":75}`.
 
 Sluit iemand het schermpje met het kruisje, dan blijft het dicht tot de volgende porstok met de hand of `start.cmd`. Na een crash of herstart komt het vanzelf terug.
 De bewaker is een Windows-taak die tot ongeveer 27 januari 2027 loopt.

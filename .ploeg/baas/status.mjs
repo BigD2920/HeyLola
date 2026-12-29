@@ -1,4 +1,5 @@
 // Schrijft om de 5 seconden status.json voor het kleine schermpje (schermpje.ps1). Draait binnen de ploegbaas. Bevat geen privegegevens.
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 const hier = import.meta.dirname, js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
@@ -19,6 +20,12 @@ function deedInOrchestrator(id, h) {
   } catch { /* oude waarde blijft staan */ }
   return g.uit;
 }
+// Hoeveel bestanden heeft de bouwer van deze stap al veranderd? Echt geteld in zijn werkmap, hoogstens om de 30 seconden.
+function bestanden(sessie) {
+  const g = (geheugen["w" + sessie] ??= { t: 0, n: 0 }); if (Date.now() - g.t < 30_000) return g.n; g.t = Date.now();
+  if (existsSync(`${hier}\\werk\\${sessie}`)) g.n = (spawnSync("git", ["-C", `${hier}\\werk\\${sessie}`, "status", "--porcelain"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).stdout ?? "").split("\n").filter((r) => r && !r.includes(".ploeg")).length;
+  return g.n;
+}
 function managers(staat, ploeg, claude) {
   const nu = Date.now(), uit = []; if (nu - claude < 90 * 60_000) uit.push({ naam: "Claude", deed: `keek na om ${uur(claude)}` });
   try { const m = JSON.parse(readFileSync(`${process.env.USERPROFILE}\\ao\\managers.json`, "utf8")); if (nu - Date.parse(m.t) < 90 * 60_000) for (const x of m.managers) { const h = /\(([\w-]+)\)$/.exec(x.naam)?.[1]; if (h === "claude-code" && uit.length) continue; uit.push({ naam: x.naam.replace(/ - .*$/, ""), deed: deedInOrchestrator(x.id, h) }); } } catch { /* knop nog nooit gebruikt */ }
@@ -34,19 +41,19 @@ export function schrijfStatus(staat, ploeg) {
   const taken = js("taken.json", {}), top = js("voortgang.json", {}), nu = Date.now(), st = staat.taken ?? {}, stappen = [];
   for (const [id, taak] of Object.entries(taken).filter(([, t]) => !t.extra)) {
     const t = st[id], af = t?.sessie && existsSync(`${hier}\\werk\\${t.sessie}\\.ploeg\\klaar.md`);
-    let p = 0, zin = "nog niet begonnen", wie = "";
+    let p = 0, zin = "nog niet begonnen", wie = "", fase = 0; // fase: 1 bouwen, 2 testen, 3 nakijken, 4 samengevoegd. p stijgt alleen door echte gebeurtenissen.
     if (t) {
-      if (t.stand === "klaar") { p = 100; zin = "klaar"; }
-      else if (t.stand === "nakijken") { p = 75; zin = "wordt nagekeken"; wie = [...(staat.nu ?? [])].find(([, w]) => w === `nakijken ${id}`)?.[0] ?? "wacht op vrije nakijker"; }
-      else if (t.stand.startsWith("terug")) { p = 55; zin = t.stand.replace("terug", "terug voor verbetering"); wie = t.wie; }
-      else if (t.stand === "bezig") { p = af ? 60 : 25; zin = af ? "wordt getest" : "wordt gebouwd"; wie = t.wie; }
-      else if (t.stand === "wacht op start met de hand") { p = 10; zin = "uitgedeeld"; wie = t.wie; }
+      if (t.stand === "klaar") { p = 100; zin = "klaar"; fase = 4; }
+      else if (t.stand === "nakijken") { p = 75; zin = "wordt nagekeken"; wie = [...(staat.nu ?? [])].find(([, w]) => w === `nakijken ${id}`)?.[0] ?? "wacht op vrije nakijker"; fase = 3; if (!wie.startsWith("wacht")) p = 85; }
+      else if (t.stand.startsWith("terug")) { p = 55; zin = t.stand.replace("terug", "terug voor verbetering"); wie = t.wie; fase = 1; }
+      else if (t.stand === "bezig") { p = af ? 60 : 25 + Math.min(25, 5 * (t.sessie ? bestanden(t.sessie) : 0)); zin = af ? "wordt getest" : "wordt gebouwd"; wie = t.wie; fase = af ? 2 : 1; }
+      else if (t.stand === "wacht op start met de hand") { p = 10; zin = "uitgedeeld"; wie = t.wie; fase = 1; }
       else if (t.sessie || t.hervat) { p = 25; zin = "wacht op een vrije AI"; }
     }
     top[id] = p === 100 ? 100 : Math.max(p, Math.min(99, top[id] ?? 0));
-    stappen.push({ naam: (taak.naam ?? id).replace(/^Stap /, ""), p: top[id], zin, wie });
+    stappen.push({ naam: (taak.naam ?? id).replace(/^Stap /, ""), p: top[id], zin, wie, fase });
   }
-  top._pct = Math.max(top._pct ?? 0, Math.round(stappen.reduce((n, x) => n + x.p, 0) / Math.max(1, stappen.length))); // komt er een stap bij, dan blijft de balk staan in plaats van te zakken
+  top._pct = Math.max(top._pct ?? 0, Math.round(10 * stappen.reduce((n, x) => n + x.p, 0) / Math.max(1, stappen.length)) / 10); // komt er een stap bij, dan blijft de balk staan in plaats van te zakken
   writeFileSync(`${hier}\\voortgang.json`, JSON.stringify(top));
   let laatste = 0; try { for (const f of readdirSync(`${hier}\\logs`)) laatste = Math.max(laatste, statSync(`${hier}\\logs\\${f}`).mtimeMs); } catch { /* nog geen logs */ }
   const pauze = Object.entries(staat.pauze ?? {}).filter(([id, v]) => v > nu && ploeg.some((l) => l.id === id)), bezig = (staat.nu ?? []).length;
