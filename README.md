@@ -23,7 +23,7 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Snel antwoord, denktank, groot werk met controle | Gebouwd. Getest met nagebootste AI's, nog niet met echte sleutels |
 | Doorschuiven als een AI uitvalt of aan haar limiet zit | Gebouwd en getest met nagebootste AI's |
 | Scorebord (Citrep) | Alleen echte oordelen, altijd van een andere AI-familie. Rondes start je zelf |
-| Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. De browser kan je stem naar zijn eigen spraakdienst sturen |
+| Praten en voorlezen via de browser | Gebouwd, niet met een echte microfoon getest. Nederlandse stemmen kiezen met luisterknop; Lola zwijgt bij praten, "Hey Lola" of "stop". De browser kan je stem naar zijn eigen spraakdienst sturen |
 | Goedkeuringen | Keurt alleen de tekst goed. Lola verstuurt, betaalt en verwijdert niets |
 | Claude en Antigravity als managers | Nog niet. De twee beste gratis AI's vallen in |
 | Waakwoord "Hey Lola" | Gebouwd voor een open tabblad, standaard uit. Niet met een echte microfoon getest |

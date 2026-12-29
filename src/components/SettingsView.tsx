@@ -25,6 +25,7 @@ import type {
   ProviderUsage,
 } from '../types';
 import { LOLA_THEMES } from '../themes/themes';
+import type { NederlandseStem } from '../stemmen';
 import { AgentsCitrepView } from './AgentsCitrepView';
 
 export type SettingsTab =
@@ -69,6 +70,11 @@ interface SettingsViewProps {
   auditLogs: AuditEntry[];
   onTriggerNoodstop: () => Promise<void>;
   onTestSpeak: () => void;
+  stemmen: NederlandseStem[];
+  gekozenStemId: string | null;
+  stemMelding: string | null;
+  onKiesStem: (id: string) => Promise<void> | void;
+  onLuisterStem: (id: string) => void;
 }
 
 const SETTINGS_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
@@ -107,6 +113,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   auditLogs,
   onTriggerNoodstop,
   onTestSpeak,
+  stemmen,
+  gekozenStemId,
+  stemMelding,
+  onKiesStem,
+  onLuisterStem,
 }) => {
   const [memCategory, setMemCategory] = useState('Voorkeur');
   const [memText, setMemText] = useState('');
@@ -381,6 +392,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="w-4 h-4 accent-[var(--lola-accent)]"
                 />
               </label>
+
+              <div className="pt-2 space-y-2 border-t" style={{ borderColor: 'var(--lola-border)' }}>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <div className="text-sm font-semibold">Nederlandse stemmen</div>
+                    <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                      Kies de stem waarmee Lola voorleest. Je keuze blijft bewaard.
+                    </div>
+                  </div>
+                  <span className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                    {stemmen.length} stem{stemmen.length === 1 ? '' : 'men'} gevonden
+                  </span>
+                </div>
+
+                {stemMelding && (
+                  <p className="text-xs" style={{ color: '#F97316' }}>
+                    {stemMelding}
+                  </p>
+                )}
+
+                {stemmen.length > 0 && (
+                  <ul className="space-y-2">
+                    {stemmen.map((stem) => {
+                      const gekozen = gekozenStemId === stem.id;
+                      return (
+                        <li
+                          key={stem.id}
+                          className="flex items-center justify-between gap-3 flex-wrap p-3 rounded-xl border"
+                          style={{
+                            borderColor: gekozen ? 'var(--lola-accent)' : 'var(--lola-border)',
+                            backgroundColor: 'var(--lola-bg)',
+                          }}
+                        >
+                          <label className="flex items-center gap-3 min-w-0 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="lola-stem"
+                              checked={gekozen}
+                              onChange={() => onKiesStem(stem.id)}
+                              className="w-4 h-4 accent-[var(--lola-accent)]"
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-sm font-medium truncate">{stem.naam}</span>
+                              <span className="block text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                                {stem.streek} · {stem.geslacht} · {stem.geluid}
+                              </span>
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => onLuisterStem(stem.id)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer shrink-0"
+                            style={{
+                              borderColor: 'var(--lola-border)',
+                              color: 'var(--lola-accent)',
+                            }}
+                          >
+                            Luister
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
 
               <div className="pt-2 flex items-center justify-between flex-wrap gap-3">
                 <span className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>

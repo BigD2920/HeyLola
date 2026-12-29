@@ -178,6 +178,7 @@ export interface LolaSettings {
   reducedMotion: boolean;
   showMascot: boolean;
   voiceSpeed: number;
+  voiceId: string | null;
   pauseMs: number;
   wakeWordEnabled: boolean;
   ttsEnabled: boolean;
