@@ -39,7 +39,7 @@ async function startOllama(reden) {
   return false;
 }
 const loslaten = () => fetch(`${URL}/api/generate`, { method: "POST", body: JSON.stringify({ model: MODEL, keep_alive: 0 }), signal: AbortSignal.timeout(5000) }).catch(() => {}); // maakt de videokaart vrij
-async function vraag(berichten, max = 2600) {
+async function vraag(berichten, max = 3600) {
   const stop = new AbortController(); let tekst = "", reden = ""; laatsteToken = Date.now(); vraagLoopt = true; const begin = Date.now();
   const kijk = setInterval(() => { if (pauze) reden = "pauze"; else if (Date.now() - laatsteToken > (tekst ? STIL_MS : 2 * STIL_MS)) reden = "stil"; else if (Date.now() - begin > 6 * 60_000) reden = "te lang"; if (reden) stop.abort(); }, 1000);
   try {
@@ -72,6 +72,7 @@ const lint = () => draai(["node_modules/typescript/bin/tsc", "--noEmit"], 120_00
 const RUIL = [[/ === /, " !== "], [/ !== /, " === "], [/ >= /, " > "], [/ <= /, " < "], [/ < /, " <= "], [/ > /, " >= "], [/ && /, " || "], [/ \|\| /, " && "], [/\btrue\b/, "false"], [/\bfalse\b/, "true"], [/ \+ 1\b/, " + 2"], [/ - 1\b/, " - 2"], [/\breturn null\b/, "return undefined as never"]];
 function* fouten() {
   const bron = ["server", "src"].flatMap((m) => readdirSync(`${werk}\\${m}`).filter((f) => f.endsWith(".ts")).map((f) => ({ pad: `${m}/${f}`, naam: f.slice(0, -3) }))).filter(({ pad }) => !/node:child_process|node:http|better-sqlite|express/.test(readFileSync(`${werk}\\${pad}`, "utf8"))).filter(({ naam }) => existsSync(`${werk}\\tests\\${naam}.test.ts`));
+  const mis = (b) => gedaan.perBestand?.[b.pad] ?? 0; bron.sort((a, b) => mis(a) - mis(b)); // waar het vaak mislukt, komt later aan de beurt
   for (const b of bron) {
     const regels = readFileSync(`${werk}\\${b.pad}`, "utf8").split("\n"); let blok = false;
     for (let i = 0; i < regels.length; i++) {
@@ -95,12 +96,12 @@ async function taak(f) {
   const bron = f.regels.join("\n"), van = Math.max(0, f.i - 90), code = bron.length < 13_000 ? bron : `${f.regels.slice(0, 25).join("\n")}\n// ...\n${f.regels.slice(van, f.i + 60).join("\n")}`;
   const voorbeeld = readFileSync(`${werk}\\tests\\${f.naam}.test.ts`, "utf8").slice(0, 4500);
   const berichten = [{ role: "system", content: "Je schrijft tests in TypeScript met node:test en node:assert/strict. Antwoord met één codeblok met een volledig testbestand en verder niets." },
-    { role: "user", content: `Bestand ${f.pad}:\n\`\`\`ts\n${code}\n\`\`\`\n\nBegin van de bestaande tests (zo importeer je en zo maak je hulpdata):\n\`\`\`ts\n${voorbeeld}\n\`\`\`\n\nNiemand merkt het als regel ${f.i + 1}\n  ${f.oud.trim()}\nverandert in\n  ${f.nieuw.trim()}\n\nSchrijf een nieuw testbestand met één of twee korte tests die SLAGEN met de echte regel en FALEN met de veranderde regel. Kies een invoer waarbij beide regels een ander resultaat geven. Importeer alleen wat ${f.pad} echt exporteert, uit '../${f.pad}'. Geen netwerk, geen andere programma's starten, geen bestanden buiten een tijdelijke map.` }];
+    { role: "user", content: `Bestand ${f.pad}:\n\`\`\`ts\n${code}\n\`\`\`\n\nBegin van de bestaande tests (zo importeer je en zo maak je hulpdata):\n\`\`\`ts\n${voorbeeld}\n\`\`\`\n\nNiemand merkt het als regel ${f.i + 1}\n  ${f.oud.trim()}\nverandert in\n  ${f.nieuw.trim()}\n\nSchrijf een nieuw testbestand met één of twee korte tests die SLAGEN met de echte regel en FALEN met de veranderde regel. Kies een invoer waarbij beide regels een ander resultaat geven. Importeer alleen wat ${f.pad} echt exporteert, uit '../${f.pad}'. Denk niet hardop en schrijf geen uitleg. Geen netwerk, geen andere programma's starten, geen bestanden buiten een tijdelijke map.` }];
   const naam = `lokaal-${f.naam}-${f.id.slice(0, 6)}.test.ts`, doel = `${werk}\\tests\\${naam}`;
   for (let ronde = 0; ronde < 3 && Date.now() - begin < TAAK_MS; ronde++) {
     const a = await vraag(berichten); if (a === null) { rmSync(doel, { force: true }); return pauze ? "pauze" : "stil"; }
     const t = stuk(a); let klacht = "";
-    if (!t) klacht = "Ik vond geen codeblok."; else if (GEVAAR.test(t) || PRIVE.test(t)) klacht = "De test gebruikt iets dat niet mag (andere programma's, internet, bestanden wissen, overslaan). Doe het zonder.";
+    if (!t) klacht = "Ik vond geen codeblok."; else if (GEVAAR.test(t) || PRIVE.test(t)) klacht = `De test gebruikt "${(GEVAAR.exec(t) ?? ["een verboden woord"])[0].trim()}" en dat mag niet. Doe het zonder.`;
     else {
       zin = `controleert de test voor ${f.naam}`;
       writeFileSync(doel, `// Gemaakt door een lokale AI. Vangt deze fout in ${f.pad}: "${f.oud.trim().slice(0, 110).replace(/\*\//g, "")}" wordt "${kap}".\n${t}\n`);
@@ -145,7 +146,7 @@ while (!existsSync(`${hier}\\baas.stop`)) {
     if (!f) { zin = "alles nagekeken, wacht op nieuwe code"; await slaap(120_000); continue; }
     const u = await taak(f); if (u === "pauze") continue;
     gedaan.pogingen ??= {}; if (u === "stil" && (gedaan.pogingen[f.id] = (gedaan.pogingen[f.id] ?? 0) + 1) < 2) continue; // één keer opnieuw, daarna loslaten
-    gedaan.gezien[f.id] = u; if (u === "goed") gedaan.goed++; if (u === "mislukt" || u === "stil") gedaan.mis++; bewaar(); if (u !== "gemerkt") log(`${f.pad}:${f.i + 1} ${u}, ${snelheid} woorddelen per seconde`);
+    gedaan.gezien[f.id] = u; if (u !== "gemerkt") { gedaan.perBestand ??= {}; gedaan.perBestand[f.pad] = (gedaan.perBestand[f.pad] ?? 0) + (u === "goed" ? 0 : 1); } if (u === "goed") gedaan.goed++; if (u === "mislukt" || u === "stil") gedaan.mis++; bewaar(); if (u !== "gemerkt") log(`${f.pad}:${f.i + 1} ${u}, ${snelheid} woorddelen per seconde`);
   } catch (e) { log(`fout: ${String(e.stack).slice(0, 400)}`); await slaap(10_000); }
 }
 if (ollama?.pid) spawnSync("taskkill", ["/PID", String(ollama.pid), "/T", "/F"], { windowsHide: true });
