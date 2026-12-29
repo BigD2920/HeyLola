@@ -279,7 +279,7 @@ async function doe(taakId, taak, lid) {
   try {
     const s = bestaand ?? (await start(lid, taakId, taak.naam, vraag, "ploeg/samen"));
     if (!s) { staat.pauze[lid.id] = Date.now() + 45 * 60_000; t.pogingen--; t.stand = "klaargezet"; return; }
-    if (!bestaand || lid.agent === "extern") maker(taakId, lid.id); t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
+    if (!bestaand || lid.agent === "extern") maker(taakId, lid.id); if (!bestaand) git(repo, "push", "-q", "origin", `ploeg/samen:refs/heads/ploeg/bezig/${taakId}`); /* claim, zodat andere AI's deze stap overslaan */ t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
     let gelijk = "", nagekeken = 0;
     for (let ronde = 0; ; ronde++) {
       let w = await wacht(s);
