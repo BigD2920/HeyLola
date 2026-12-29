@@ -2,6 +2,7 @@ import type { ChatMessage, RouteType, TaskRecord, WorkflowStep } from '../src/ty
 import { appendAudit, db, getManagerSeats, getMemories, isKillSwitchActive } from './db.ts';
 import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
+import { claudeMetVallback } from './managers.ts';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -379,30 +380,34 @@ Voeg daarna een korte witregel toe en vat elke invalshoek puntsgewijs samen (elk
   } else {
     // GROOT WERK: stoel 1 plant, een werker werkt uit, stoel 2 kijkt echt na (+ goedkeuring bij risico)
     const [seat1, seat2] = getManagerSeats();
-    const seatFirst = (name: string) => {
-      const list = rankedProviders();
-      return [...list.filter((p) => p.model === name), ...list.filter((p) => p.model !== name)];
-    };
+    const gratisVraag =
+      (uitsluitFamilie?: string) =>
+      async (tekst: string, systeem: string): Promise<{ tekst: string; model: string; familie: string }> => {
+        let lijst = rankedProviders();
+        if (uitsluitFamilie) lijst = lijst.filter((p) => p.family !== uitsluitFamilie);
+        if (lijst.length === 0) lijst = rankedProviders();
+        const antwoord = await askFirst(lijst, { input: tekst, system: systeem });
+        return { tekst: antwoord.text, model: antwoord.model, familie: antwoord.family };
+      };
 
     const tPlan = Date.now();
-    const planRes = await askFirst(seatFirst(seat1.activeName), {
-      input: withHistory(cleanPrompt),
-      system: `Je bent stoel 1 (plan) van Hey Lola.
+    const plan = await claudeMetVallback(
+      1,
+      'plan',
+      withHistory(cleanPrompt),
+      `Je bent stoel 1 (plan) van Hey Lola.
 Maak een kort, concreet plan van aanpak in 3 korte stappen (Nederlands). Vermeld ook of een stap goedkeuring vereist.`,
-    });
+      { gratisVraag: gratisVraag() },
+    );
+    if (!plan.ok) throw new Error(plan.fout || 'Geen AI kon een plan maken.');
+    const planText = plan.tekst ?? '';
     const planDur = Date.now() - tPlan;
-    const planText = planRes.text;
-
-    db.prepare(
-      `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
-       VALUES (?, ?, ?, 'plan', 'ok', ?, NULL, ?)`
-    ).run(1, planRes.model, 1, planDur, nowIso());
 
     steps.push({
       id: `step-mgmt-${Date.now()}`,
       column: 'Management',
       label: 'Plan gemaakt',
-      who: `Stoel 1: ${planRes.model} (invaller voor ${seat1.primaryName})`,
+      who: `Stoel 1: ${plan.model}${plan.invaller ? ` (invaller voor ${seat1.primaryName})` : ''}`,
       status: 'done',
       durationMs: planDur,
       tokens: estimateTokens(planText),
@@ -443,39 +448,35 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
 
     // Echte controle door stoel 2, liefst een ander model dan de werker.
     const tCheck = Date.now();
-    const others = seatFirst(seat2.activeName);
-    const checkers = [...others.filter((p) => p.family !== workRes.family), ...others.filter((p) => p.family === workRes.family)];
-    let check: AiAnswer | null = null;
-    try {
-      check = await askFirst(checkers, {
-        input: `Opdracht: ${cleanPrompt}\n\nUitwerking:\n${fullAnswer}`,
-        system:
-          'Je kijkt werk van een andere AI na. Zet in "goed" true als de uitwerking klopt en de opdracht volgt, anders false. Zet in "opmerking" in één korte Nederlandse zin wat er mis is of ontbreekt.',
-        json: true,
-      });
-    } catch {
-      // Geen controle mogelijk: dat tonen we eerlijk hieronder.
-    }
-    const verdict = check ? parseJsonObject(check.text) : null;
+    const controle = await claudeMetVallback(
+      2,
+      'controle',
+      `Opdracht: ${cleanPrompt}\n\nUitwerking:\n${fullAnswer}`,
+      'Je kijkt werk van een andere AI na. Zet in "goed" true als de uitwerking klopt en de opdracht volgt, anders false. Zet in "opmerking" in één korte Nederlandse zin wat er mis is of ontbreekt.',
+      { gratisVraag: gratisVraag(workRes.family) },
+    );
+    const check =
+      controle.ok && controle.tekst && controle.model
+        ? { tekst: controle.tekst, model: controle.model, familie: controle.bron === 'claude' ? 'claude' : 'gratis' }
+        : null;
+    const verdict = check ? parseJsonObject(check.tekst) : null;
     const checked = typeof verdict?.goed === 'boolean';
     const remark = typeof verdict?.opmerking === 'string' ? verdict.opmerking : '';
     const checkDur = Date.now() - tCheck;
     totalLatency += checkDur;
-    if (check) {
-      db.prepare(
-        `INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at)
-         VALUES (2, ?, 1, 'controle', 'ok', ?, NULL, ?)`
-      ).run(check.model, checkDur, nowIso());
-    }
     if (checked && verdict?.goed === false && remark) fullAnswer += `\n\nOpmerking bij de controle: ${remark}`;
     steps.push({
       id: `step-check-${Date.now()}`,
       column: 'Controle',
       label: !checked ? 'Niet nagekeken' : verdict?.goed ? 'Nagekeken' : 'Opmerking gevonden',
-      who: check ? `Stoel 2: ${check.model} (invaller voor ${seat2.primaryName})` : 'Geen AI beschikbaar',
+      who: check
+        ? `Stoel 2: ${check.model}${
+            check.model === 'claude' || controle.invaller ? ` (invaller voor ${seat2.primaryName})` : ''
+          }`
+        : 'Geen AI beschikbaar',
       status: checked ? 'done' : 'error',
       durationMs: checkDur,
-      tokens: check ? estimateTokens(check.text) : 0,
+      tokens: check ? estimateTokens(check.tekst) : 0,
       inputSummary: `Uitwerking van ${workRes.model}`,
       outputSummary: checked ? remark || 'Geen opmerkingen.' : 'De controle gaf geen bruikbaar oordeel. Kijk het zelf na.',
       timestamp: nowIso(),
