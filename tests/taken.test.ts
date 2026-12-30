@@ -190,7 +190,7 @@ test('nakijker is nooit de uitvoerder en klaar vereist nakijker en bewijs', () =
   assert.equal(logboek(db).filter((r) => r.besluit === 'GEWEIGERD').length, 5);
 });
 
-test('herstelNaStart zet alleen bezige taken op mislukt', () => {
+test('herstelNaStart zet alleen bezige taken op klaargezet voor herverdeling', () => {
   const { db, taken } = nieuw();
   const bezig1 = taken.maak('bezig bij herstart');
   const bezig2 = taken.maak('ook bezig bij herstart');
@@ -205,12 +205,14 @@ test('herstelNaStart zet alleen bezige taken op mislukt', () => {
 
   const hersteld = new Taken(db).herstelNaStart();
   assert.deepEqual(hersteld.map((t) => t.id).sort(), [bezig1.id, bezig2.id].sort());
-  assert.equal(taken.haal(bezig1.id)?.stand, 'mislukt');
-  assert.equal(taken.haal(bezig2.id)?.stand, 'mislukt');
+  assert.equal(taken.haal(bezig1.id)?.stand, 'klaargezet');
+  assert.equal(taken.haal(bezig2.id)?.stand, 'klaargezet');
+  assert.equal(taken.haal(bezig1.id)?.uitvoerder, null);
+  assert.equal(taken.haal(bezig2.id)?.uitvoerder, null);
   assert.equal(taken.haal(wacht.id)?.stand, 'wacht-op-ja');
   assert.equal(taken.haal(klaar.id)?.stand, 'klaar');
   assert.equal(new Taken(db).herstelNaStart().length, 0);
-  assert.ok(logboek(db).some((r) => r.van === 'bezig' && r.naar === 'mislukt' && /herstart|start/.test(r.reden)));
+  assert.ok(logboek(db).some((r) => r.van === 'bezig' && r.naar === 'klaargezet' && /herstart|start/.test(r.reden)));
 });
 
 test('neemVolgende geeft nooit twee keer dezelfde taak aan dezelfde uitvoerder', () => {

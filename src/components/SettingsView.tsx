@@ -22,6 +22,7 @@ import type {
   LolaSettings,
   ManagerSeatStatus,
   MemoryItem,
+  ProgrammaInstelling,
   ProviderUsage,
 } from '../types';
 import { LOLA_THEMES } from '../themes/themes';
@@ -32,6 +33,7 @@ export type SettingsTab =
   | 'thema'
   | 'stem'
   | 'ais'
+  | 'programmas'
   | 'managers'
   | 'citrep'
   | 'skills'
@@ -63,6 +65,10 @@ interface SettingsViewProps {
   citrepError: string | null;
   autostart: { supported: boolean; enabled: boolean };
   onToggleAutostart: (enabled: boolean) => Promise<void>;
+  programmas: ProgrammaInstelling[];
+  onToggleProgramma: (id: string, aan: boolean) => Promise<void>;
+  werkmap: string;
+  onUpdateWerkmap: (pad: string) => Promise<void>;
   memories: MemoryItem[];
   onAddMemory: (category: string, content: string) => Promise<void>;
   onDeleteMemory: (id: number) => Promise<void>;
@@ -81,13 +87,14 @@ const SETTINGS_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactN
   { id: 'thema', label: '1. Thema', icon: <Palette className="w-4 h-4" /> },
   { id: 'stem', label: '2. Stem', icon: <Volume2 className="w-4 h-4" /> },
   { id: 'ais', label: "3. AI's", icon: <Cpu className="w-4 h-4" /> },
-  { id: 'managers', label: '4. Managers', icon: <Users className="w-4 h-4" /> },
-  { id: 'citrep', label: '5. Citrep', icon: <BarChart3 className="w-4 h-4" /> },
-  { id: 'skills', label: '6. Skills & plugins', icon: <Puzzle className="w-4 h-4" /> },
-  { id: 'geheugen', label: '7. Geheugen', icon: <Brain className="w-4 h-4" /> },
-  { id: 'goedkeuringen', label: '8. Goedkeuringen', icon: <ShieldCheck className="w-4 h-4" /> },
-  { id: 'algemeen', label: '9. Algemeen', icon: <Sliders className="w-4 h-4" /> },
-  { id: 'agents', label: '10. Agents', icon: <Award className="w-4 h-4" /> },
+  { id: 'programmas', label: "4. Programma's", icon: <Sliders className="w-4 h-4" /> },
+  { id: 'managers', label: '5. Managers', icon: <Users className="w-4 h-4" /> },
+  { id: 'citrep', label: '6. Citrep', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'skills', label: '7. Skills & plugins', icon: <Puzzle className="w-4 h-4" /> },
+  { id: 'geheugen', label: '8. Geheugen', icon: <Brain className="w-4 h-4" /> },
+  { id: 'goedkeuringen', label: '9. Goedkeuringen', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'algemeen', label: '10. Algemeen', icon: <Sliders className="w-4 h-4" /> },
+  { id: 'agents', label: '11. Agents', icon: <Award className="w-4 h-4" /> },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -106,6 +113,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   citrepError,
   autostart,
   onToggleAutostart,
+  programmas,
+  onToggleProgramma,
+  werkmap,
+  onUpdateWerkmap,
   memories,
   onAddMemory,
   onDeleteMemory,
@@ -641,7 +652,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* 4. MANAGERS */}
+        {/* 5. PROGRAMMA'S */}
+        {activeTab === 'programmas' && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="font-display text-xl font-bold">Programma's voor taken</h2>
+              <p className="text-sm mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
+                Kies welke gratis AI-programma's taken mogen uitvoeren. Elke schakelaar staat standaard uit. Zonder werkmap deelt Lola niets uit.
+              </p>
+            </div>
+
+            <div className="rounded-2xl p-5 border space-y-3" style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="font-display text-lg font-bold">Werkmap</div>
+                  <p className="text-xs mt-1" style={{ color: 'var(--lola-text-muted)' }}>
+                    Alle bestanden die een programma leest of schrijft, moeten in deze map staan. Leeg = geen uitgifte.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 flex gap-2">
+                <input
+                  id="werkmap"
+                  type="text"
+                  value={werkmap}
+                  onChange={(e) => void onUpdateWerkmap(e.target.value)}
+                  placeholder="bv. C:\Users\jouwnaam\lola-werkmap"
+                  className="flex-1 rounded-lg border px-3 py-2 text-sm"
+                  style={{
+                    backgroundColor: 'var(--lola-bg)',
+                    borderColor: 'var(--lola-border)',
+                    color: 'var(--lola-text)',
+                  }}
+                />
+                {!werkmap && (
+                  <span className="text-xs" style={{ color: '#F97316' }}>
+                    Geen werkmap — geen uitgifte
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div
+              className="rounded-2xl border divide-y"
+              style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
+            >
+              {programmas.map((p) => (
+                <div key={p.id} className="p-4 flex items-center justify-between gap-4 flex-wrap" style={{ borderColor: 'var(--lola-border)' }}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm">{p.naam}</span>
+                      <span className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                        · {p.commando}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs font-mono-tabular" style={{ color: 'var(--lola-text-muted)' }}>
+                      Standaard uit · taken krijgen een eigen worktree en branch, worden automatisch nagekeken, nooit gepusht.
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(p.aan)}
+                      onChange={(e) => onToggleProgramma(p.id, e.target.checked)}
+                      className="w-4 h-4 accent-[var(--lola-accent)]"
+                    />
+                    <span>{p.aan ? 'Aan' : 'Uit'}</span>
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 6. MANAGERS */}
         {activeTab === 'managers' && (
           <div className="space-y-4">
             <div>

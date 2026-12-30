@@ -26,6 +26,7 @@ import type {
   ManagerSeatStatus,
   MascotState,
   MemoryItem,
+  ProgrammaInstelling,
   ProviderUsage,
   RouteType,
   SessionSummary,
@@ -78,6 +79,8 @@ const DEFAULT_LOCAL_SETTINGS: LolaSettings = {
   activeProject: 'Persoonlijk',
   projects: ['Persoonlijk', 'Sollicitaties', 'Huis & Admin'],
   skills: [],
+  programmas: [],
+  werkmap: '',
 };
 
 export default function App() {
@@ -109,6 +112,8 @@ export default function App() {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [programmas, setProgrammas] = useState<ProgrammaInstelling[]>([]);
+  const [werkmap, setWerkmap] = useState('');
 
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -173,7 +178,11 @@ export default function App() {
       if (statusRes.ok) {
         const st = await statusRes.json();
         setKillSwitch(Boolean(st.killSwitch));
-        if (st.settings) setSettings(st.settings);
+        if (st.settings) {
+          setSettings(st.settings);
+          setProgrammas(Array.isArray(st.settings.programmas) ? st.settings.programmas : []);
+          setWerkmap(typeof st.settings.werkmap === 'string' ? st.settings.werkmap : '');
+        }
         if (st.managers) setManagers(st.managers);
         setAiConfigured(Boolean(st.aiConfigured));
         if (st.autostart) setAutostart(st.autostart);
@@ -683,6 +692,38 @@ export default function App() {
     setSessions(remaining);
     if (activeSessionId === id && remaining[0]) {
       handleSelectSession(remaining[0].id);
+    }
+  };
+
+  const handleToggleProgramma = async (id: string, aan: boolean) => {
+    const res = await fetch(`/api/programmas/${id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aan }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setProgrammas(data.programmas || []);
+      const st = await fetch('/api/settings').then((r) => r.json());
+      if (st.settings) {
+        setWerkmap(typeof st.settings.werkmap === 'string' ? st.settings.werkmap : '');
+      }
+    }
+  };
+
+  const handleUpdateWerkmap = async (pad: string) => {
+    setWerkmap(pad);
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ werkmap: pad }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.settings) {
+        setProgrammas(Array.isArray(data.settings.programmas) ? data.settings.programmas : []);
+        setWerkmap(typeof data.settings.werkmap === 'string' ? data.settings.werkmap : '');
+      }
     }
   };
 
@@ -1305,6 +1346,10 @@ export default function App() {
               citrepError={citrepError}
               autostart={autostart}
               onToggleAutostart={handleToggleAutostart}
+              programmas={programmas}
+              onToggleProgramma={handleToggleProgramma}
+              werkmap={werkmap}
+              onUpdateWerkmap={handleUpdateWerkmap}
               memories={memories}
               onAddMemory={handleAddMemory}
               onDeleteMemory={handleDeleteMemory}

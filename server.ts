@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -14,24 +15,63 @@ import {
   getManagerSeats,
   getMemories,
   getMessages,
+  getProgrammas,
   getProviders,
   getRondeStand,
   getRecentTasks,
   getSessions,
   getSettings,
+  getWerkmap,
   isKillSwitchActive,
   saveSettings,
   setKillSwitch,
+  setProgrammaInstelling,
+  setWerkmap,
   hasKey,
   syncMemoryMarkdown,
 } from './server/db.ts';
 import { startAchtergrondRondes } from './server/rondes.ts';
 import { handleChatTurn, runCitrepEvaluationRound } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
+import { Taken } from './server/taken.ts';
+import { Uitdelen } from './server/uitdelen.ts';
+import { maakProgramma } from './server/programma.ts';
+import { mag } from './server/toestemming.ts';
 import type { RouteType } from './src/types.ts';
+
+const taken = new Taken(db, getWerkmap());
+const uitdelers = new Map<string, Uitdelen>();
+
+function maakUitdeler(uitvoerder: string): Uitdelen | null {
+  const instelling = getProgrammas().find((p) => p.id === uitvoerder);
+  if (!instelling || !instelling.aan) return null;
+  const werkmap = getWerkmap();
+  if (!werkmap) return null;
+  const programma = maakProgramma({ id: instelling.id, commando: instelling.commando, vasteArgumenten: [] });
+  const nakijkers = getProgrammas().filter((p) => p.aan && p.id !== uitvoerder);
+  const nakijker = nakijkers.length > 0 ? nakijkers[0].id : null;
+  if (!nakijker) return null;
+  return new Uitdelen({ db, uitvoerder, nakijker, programma, werkmap });
+}
+
+function refreshUitdelers(): void {
+  uitdelers.clear();
+  for (const p of getProgrammas()) {
+    if (p.aan) {
+      const u = maakUitdeler(p.id);
+      if (u) uitdelers.set(p.id, u);
+    }
+  }
+}
 
 async function startServer() {
   const app = express();
+
+  // Taken die bij een eerdere afsluiting op 'bezig' stonden, gaan naar 'mislukt'.
+  taken.herstelNaStart();
+  taken.herstelIdleTaken();
+  refreshUitdelers();
+
   const PORT = Number(process.env.PORT) || 3000;
 
   // Alleen op deze computer bereikbaar, tenzij HOST anders zegt. Google AI Studio zet
@@ -154,11 +194,11 @@ async function startServer() {
     res.json({ approvals: getApprovals(), audit: getAuditLogs(30) });
   });
 
-  app.post('/api/approvals/:id/decide', (req, res) => {
+  app.post('/api/approvals/:id/decide', async (req, res) => {
     const id = Number(req.params.id);
     const decision = req.body?.decision === 'approved' ? 'approved' : 'rejected';
     const appr = db.prepare('SELECT * FROM approvals WHERE id = ?').get(id) as
-      | { id: number; task_id: number | null; title: string; tool_name: string }
+      | { id: number; task_id: number | null; title: string; tool_name: string; payload_json: string }
       | undefined;
 
     if (!appr) return res.status(404).json({ error: 'Goedkeuring niet gevonden.' });
@@ -166,8 +206,52 @@ async function startServer() {
     const ts = new Date().toISOString();
     db.prepare('UPDATE approvals SET status = ?, decided_at = ? WHERE id = ?').run(decision, ts, id);
 
-    // Update linked task steps status
-    if (appr.task_id) {
+    // Bij taak_uitdelen: voer de taak uit bij goedkeuring, ruim op bij afwijzing.
+    if (appr.tool_name === 'taak_uitdelen' && appr.task_id) {
+      let payload: { prompt?: string; uitvoerder?: string; takenId?: string } = {};
+      try {
+        payload = JSON.parse(appr.payload_json);
+      } catch {}
+
+      if (decision === 'approved' && payload.takenId) {
+        const takenTaak = taken.haal(payload.takenId);
+        if (takenTaak) {
+          const uitvoerder = payload.uitvoerder || getProgrammas().find((p) => p.aan)?.id;
+          const uitdeler = uitdelers.get(uitvoerder!) ?? maakUitdeler(uitvoerder!);
+          if (uitdeler) {
+            try {
+              const resultaat = await uitdeler.verwerkTaak(takenTaak);
+              const taskStatus = resultaat.soort === 'geslaagd' ? 'done' : resultaat.soort === 'program-fout' ? 'error' : 'done';
+              db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run(taskStatus, ts, appr.task_id);
+              appendAudit(
+                `approval_${decision}`,
+                'gebruiker',
+                'GOEDGEKEURD',
+                `${appr.tool_name}: ${appr.title} — taak uitgevoerd via ${uitvoerder} (${resultaat.soort})`
+              );
+            } catch (err) {
+              db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run('error', ts, appr.task_id);
+              appendAudit(
+                `approval_${decision}`,
+                'gebruiker',
+                'GOEDGEKEURD',
+                `${appr.tool_name}: ${appr.title} — taak uitvoering mislukt: ${err instanceof Error ? err.message : String(err)}`
+              );
+            }
+          } else {
+            db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run('error', ts, appr.task_id);
+          }
+        }
+      } else if (decision === 'rejected' && payload.takenId) {
+        try {
+          taken.zet(payload.takenId, 'gestopt');
+        } catch {}
+        db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run('error', ts, appr.task_id);
+      }
+    }
+
+    // Update linked task steps status (voor niet-taak_uitdelen goedkeuringen)
+    if (appr.tool_name !== 'taak_uitdelen' && appr.task_id) {
       const taskRow = db.prepare('SELECT steps_json FROM tasks WHERE id = ?').get(appr.task_id) as
         | { steps_json: string }
         | undefined;
@@ -195,7 +279,7 @@ async function startServer() {
       `approval_${decision}`,
       'gebruiker',
       decision === 'approved' ? 'GOEDGEKEURD' : 'GEWEIGERD',
-      `${appr.tool_name}: ${appr.title} (alleen genoteerd; Hey Lola voert nog niets uit)`
+      `${appr.tool_name}: ${appr.title}`
     );
 
     res.json({ ok: true, status: decision, approvals: getApprovals(), tasks: getRecentTasks(5) });
@@ -285,7 +369,24 @@ async function startServer() {
 
   app.put('/api/settings', (req, res) => {
     const updated = saveSettings(req.body || {});
+    refreshUitdelers();
     res.json({ settings: updated });
+  });
+
+  app.get('/api/programmas', (_req, res) => {
+    res.json({ programmas: getProgrammas(), werkmap: getWerkmap() });
+  });
+
+  app.post('/api/programmas/:id', (req, res) => {
+    const id = req.params.id;
+    const aan = Boolean(req.body?.aan);
+    try {
+      const programmas = setProgrammaInstelling(id, aan);
+      refreshUitdelers();
+      res.json({ programmas });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Instelling mislukt.' });
+    }
   });
 
   app.post('/api/autostart', (req, res) => {
@@ -303,6 +404,109 @@ async function startServer() {
     const active = Boolean(req.body?.active);
     setKillSwitch(active);
     res.json({ killSwitch: isKillSwitchActive() });
+  });
+
+  // ── Taken API ──
+  app.get('/api/taken', (_req, res) => {
+    res.json({ taken: taken.lijst() });
+  });
+
+  app.post('/api/taken', async (req, res) => {
+    if (isKillSwitchActive()) {
+      return res.status(503).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+    }
+    const opdracht = typeof req.body?.opdracht === 'string' ? req.body.opdracht.trim() : '';
+    const uitvoerder = typeof req.body?.uitvoerder === 'string' ? req.body.uitvoerder : undefined;
+    if (!opdracht) {
+      return res.status(400).json({ error: 'Een taak heeft een opdracht nodig.' });
+    }
+
+    const werkmap = getWerkmap();
+    if (!werkmap) {
+      return res.status(400).json({ error: 'Geen werkmap ingesteld. Stel een werkmap in bij Instellingen alvorens taken uit te delen.' });
+    }
+    // Valideer werkmap met realpath + path.relative
+    let werkmapEcht: string;
+    try {
+      werkmapEcht = fs.realpathSync(werkmap);
+    } catch {
+      return res.status(400).json({ error: `Werkmap "${werkmap}" bestaat niet of is niet toegankelijk.` });
+    }
+
+    const actie = {
+      soort: 'taak-uitdelen',
+      omschrijving: 'Een taak uitdelen aan een gratis AI',
+      inhoud: opdracht,
+      doel: uitvoerder ?? '',
+    };
+    const beslissing = mag(actie, werkmapEcht);
+    if (beslissing === 'nooit') {
+      return res.status(403).json({ error: 'Deze taak mag nooit worden uitgevoerd.' });
+    }
+    if (beslissing === 'eerst-ja') {
+      return res.status(409).json({
+        error: 'Deze taak vraagt eerst jouw goedkeuring.',
+        actie,
+        hint: 'Gebruik de goedkeuringskaart om de taak wel of niet toe te staan.',
+      });
+    }
+
+    const uitvoerderNaam = uitvoerder || getProgrammas().find((p) => p.aan)?.id;
+    if (!uitvoerderNaam) {
+      return res.status(400).json({ error: 'Geen programma ingeschakeld. Schakel een programma in bij Instellingen.' });
+    }
+
+    const uitdeler = uitdelers.get(uitvoerderNaam) ?? maakUitdeler(uitvoerderNaam);
+    if (!uitdeler) {
+      return res.status(400).json({ error: `Programma ${uitvoerderNaam} is niet beschikbaar of heeft geen nakijker.` });
+    }
+
+    try {
+      const taak = taken.maak(opdracht);
+      const resultaat = await uitdeler.verwerkVolgendeTaak();
+      if (resultaat.soort === 'gestopt') {
+        return res.status(503).json({ error: 'De taakverdeler is gestopt.' });
+      }
+      if (resultaat.soort === 'program-fout') {
+        return res.status(502).json({ error: resultaat.melding, taakId: resultaat.taakId });
+      }
+      if (resultaat.soort === 'geslaagd') {
+        res.json({ ok: true, taakId: resultaat.taakId, stand: 'klaar', bewijs: resultaat.bewijs });
+      } else if (resultaat.soort === 'naar-andere-ai') {
+        return res.status(202).json({
+          ok: true,
+          taakId: resultaat.taakId,
+          stand: 'klaargezet',
+          melding: `Taak is teruggezet naar klaargezet: ${resultaat.reden}`,
+        });
+      } else if (resultaat.soort === 'herkansing-mislukt') {
+        return res.status(202).json({
+          ok: true,
+          taakId: resultaat.taakId,
+          stand: 'mislukt',
+          melding: resultaat.reden,
+        });
+      } else {
+        return res.status(202).json({ ok: true, taakId: resultaat.taakId, stand: resultaat.soort });
+      }
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Taak kon niet worden aangemaakt.' });
+    }
+  });
+
+  app.post('/api/taken/:id/stop', (req, res) => {
+    const id = req.params.id;
+    try {
+      const taak = taken.haal(id);
+      if (!taak) return res.status(404).json({ error: 'Taak niet gevonden.' });
+      if (taak.stand !== 'bezig') {
+        return res.status(400).json({ error: `Taak staat niet op bezig (nu: ${taak.stand}).` });
+      }
+      taken.zet(id, 'gestopt');
+      res.json({ ok: true, id, stand: 'gestopt' });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Stoppen mislukt.' });
+    }
   });
 
   // ── Vite dev middleware vs production dist ──

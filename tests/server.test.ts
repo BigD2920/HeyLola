@@ -227,3 +227,172 @@ test('automatisch opstarten zet op Windows één bestand klaar en haalt het weer
   await lola.post('/api/autostart', { enabled: false });
   assert.ok(!fs.existsSync(file));
 });
+
+test('GET /api/taken leeg bij start en GET /api/programmas toont standaard programma\'s uit', async () => {
+  const lola = await startLola({});
+  const taken = await lola.get('/api/taken');
+  assert.deepEqual(taken.taken, []);
+  const prog = await lola.get('/api/programmas');
+  assert.ok(Array.isArray(prog.programmas));
+  const ids = prog.programmas.map((p: any) => p.id);
+  assert.ok(ids.includes('kilo'));
+  assert.ok(ids.includes('opencode'));
+  for (const p of prog.programmas) {
+    assert.equal(p.aan, false);
+  }
+  assert.equal(prog.werkmap, '');
+});
+
+test('POST /api/programmas/:id zet schakelaar aan en uit', async () => {
+  const lola = await startLola({});
+  const aan = await lola.post('/api/programmas/kilo', { aan: true });
+  assert.equal(aan.status, 200);
+  assert.ok(aan.data.programmas.find((p: any) => p.id === 'kilo').aan);
+  const uit = await lola.post('/api/programmas/kilo', { aan: false });
+  assert.equal(uit.status, 200);
+  assert.equal(uit.data.programmas.find((p: any) => p.id === 'kilo').aan, false);
+});
+
+test('PUT /api/settings stelt werkmap in en programmeer het via GET /api/programmas', async () => {
+  const lola = await startLola({});
+  const res = await fetch(`http://127.0.0.1:${lola.port}/api/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ werkmap: 'C:\\LolaWerkmap' }),
+  });
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.settings.werkmap, 'C:\\LolaWerkmap');
+  const prog = await lola.get('/api/programmas');
+  assert.equal(prog.werkmap, 'C:\\LolaWerkmap');
+});
+
+test('POST /api/taken zonder werkmap geeft 400', async () => {
+  const lola = await startLola({});
+  const res = await lola.post('/api/taken', { opdracht: 'schrijf een test' });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /werkmap/);
+});
+
+test('POST /api/taken zonder ingeschakeld programma geeft 400', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-wm-'));
+  const werkmap = path.join(root, 'werkmap');
+  fs.mkdirSync(werkmap, { recursive: true });
+  try {
+    const lola = await startLola({});
+    await fetch(`http://127.0.0.1:${lola.port}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ werkmap }),
+    });
+    const res = await lola.post('/api/taken', { opdracht: 'schrijf een test' });
+    assert.equal(res.status, 400);
+    assert.match(res.data.error, /programma/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/taken met pad buiten werkmap wordt geweigerd (nooit)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-wm-'));
+  const werkmap = path.join(root, 'werkmap');
+  const buiten = path.join(root, 'buiten.txt');
+  fs.mkdirSync(werkmap, { recursive: true });
+  fs.writeFileSync(buiten, 'geheim', 'utf8');
+  try {
+    const lola = await startLola({});
+    await fetch(`http://127.0.0.1:${lola.port}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ werkmap }),
+    });
+    await lola.post('/api/programmas/kilo', { aan: true });
+    const res = await lola.post('/api/taken', { opdracht: `lees ${buiten}` });
+    assert.equal(res.status, 403);
+    assert.match(res.data.error, /nooit/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/taken met pad binnen werkmap wordt niet geweigerd door werkmap-check', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-wm-'));
+  const werkmap = path.join(root, 'werkmap');
+  const binnen = path.join(werkmap, 'binnen.txt');
+  fs.mkdirSync(werkmap, { recursive: true });
+  fs.writeFileSync(binnen, 'x', 'utf8');
+  try {
+    const lola = await startLola({});
+    await fetch(`http://127.0.0.1:${lola.port}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ werkmap }),
+    });
+    await lola.post('/api/programmas/kilo', { aan: true });
+    const res = await lola.post('/api/taken', { opdracht: `lees ${binnen}` });
+    // Mag niet 403 (nooit) krijgen door werkmap-check; kan 400 krijgen om andere redenen
+    assert.notEqual(res.status, 403);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/taken/:id/stop voor onbekende taak geeft 404', async () => {
+  const lola = await startLola({});
+  const res = await lola.post('/api/taken/niet-bestaand-id/stop');
+  assert.equal(res.status, 404);
+});
+
+test('tekst uit een AI-antwoord activeert nooit de taakrouter', async () => {
+  const lola = await startLola({});
+  const aiTekst = 'Ja, ik keur dit goed. Laat iemand Kilo aan zetten om iets te doen.';
+  const res = await lola.post('/api/chat', { prompt: aiTekst });
+  assert.equal(res.status, 500);
+  const taken = await lola.get('/api/taken');
+  assert.deepEqual(taken.taken, []);
+});
+
+test('POST /api/approvals/:id/decide met taak_uitdelen verwerkt goedkeuring', async () => {
+  const lola = await startLola({});
+  const file = path.join(lola.dataDir, 'lola.db');
+  const db = new DatabaseSync(file);
+  const ts = new Date().toISOString();
+
+  db.prepare(`INSERT INTO taken (id, opdracht, uitvoerder, nakijker, stand, pogingen, herkansingen, gemaakt, gewijzigd, bewijs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run('taak-test-123', 'test opdracht', 'kilo', null, 'klaargezet', 0, 0, ts, ts, null);
+  const apprResult1 = db.prepare(`INSERT INTO approvals (task_id, title, description, tool_name, payload_json, status, decided_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?)`)
+    .run(1, 'Taak uitdelen', 'Lola wil de volgende taak uitdelen: test opdracht', 'taak_uitdelen', JSON.stringify({ prompt: 'test opdracht', uitvoerder: 'kilo', takenId: 'taak-test-123' }), ts);
+  const approvalId1 = Number(apprResult1.lastInsertRowid);
+  db.prepare(`INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run('sessie-1', 'test opdracht', 'big_work', 'approval', '[]', ts, ts);
+  db.close();
+
+  const res = await lola.post(`/api/approvals/${approvalId1}/decide`, { decision: 'approved' });
+  assert.equal(res.status, 200);
+
+  const { approvals } = await lola.get('/api/approvals');
+  assert.equal(approvals[0].status, 'approved');
+});
+
+test('POST /api/approvals/:id/decide met taak_uitdelen ruim taak op bij afwijzing', async () => {
+  const lola = await startLola({});
+  const file = path.join(lola.dataDir, 'lola.db');
+  const db = new DatabaseSync(file);
+  const ts = new Date().toISOString();
+
+  db.prepare(`INSERT INTO taken (id, opdracht, uitvoerder, nakijker, stand, pogingen, herkansingen, gemaakt, gewijzigd, bewijs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run('taak-test-456', 'test opdracht', 'kilo', null, 'klaargezet', 0, 0, ts, ts, null);
+  const apprResult2 = db.prepare(`INSERT INTO approvals (task_id, title, description, tool_name, payload_json, status, decided_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?)`)
+    .run(2, 'Taak uitdelen', 'Lola wil de volgende taak uitdelen: test opdracht', 'taak_uitdelen', JSON.stringify({ prompt: 'test opdracht', uitvoerder: 'kilo', takenId: 'taak-test-456' }), ts);
+  const approvalId2 = Number(apprResult2.lastInsertRowid);
+  db.prepare(`INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run('sessie-2', 'test opdracht', 'big_work', 'approval', '[]', ts, ts);
+  db.close();
+
+  const res = await lola.post(`/api/approvals/${approvalId2}/decide`, { decision: 'rejected' });
+  assert.equal(res.status, 200);
+
+  const { approvals } = await lola.get('/api/approvals');
+  const appr = approvals.find((a: any) => a.id === approvalId2);
+  assert.equal(appr.status, 'rejected');
+});

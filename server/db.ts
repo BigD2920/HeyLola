@@ -224,6 +224,11 @@ export const DEFAULT_SETTINGS: LolaSettings = {
     },
   ],
   managerInstelling: { enabled: false, dagMaximum: 10 },
+  programmas: [
+    { id: 'kilo', naam: 'Kilo', commando: 'kilo', aan: false },
+    { id: 'opencode', naam: 'OpenCode', commando: 'opencode', aan: false },
+  ],
+  werkmap: '',
 };
 
 function nowIso(): string {
@@ -466,6 +471,41 @@ export function saveManagerInstellingen(partial: Partial<ManagerInstelling>): Ma
   };
   saveSettings({ managerInstelling: volgende });
   return volgende;
+}
+
+export type ProgrammaInstelling = { id: string; naam: string; commando: string; aan: boolean };
+
+const PROGRAMMA_STANDAARDEN: ProgrammaInstelling[] = [
+  { id: 'kilo', naam: 'Kilo', commando: 'kilo', aan: false },
+  { id: 'opencode', naam: 'OpenCode', commando: 'opencode', aan: false },
+];
+
+export function getProgrammas(): ProgrammaInstelling[] {
+  const instellingen = getSettings().programmas as unknown as ProgrammaInstelling[] | undefined;
+  if (!instellingen || instellingen.length === 0) return [...PROGRAMMA_STANDAARDEN];
+  const doorId = new Map(instellingen.map((p) => [p.id, p]));
+  return PROGRAMMA_STANDAARDEN.map((standaard) => ({
+    ...standaard,
+    ...doorId.get(standaard.id),
+    aan: doorId.get(standaard.id)?.aan ?? false,
+  }));
+}
+
+export function setProgrammaInstelling(id: string, aan: boolean): ProgrammaInstelling[] {
+  const volgende = getProgrammas().map((p) => (p.id === id ? { ...p, aan } : p));
+  saveSettings({ programmas: volgende });
+  return volgende;
+}
+
+export function getWerkmap(): string {
+  const waarde = getSettings().werkmap;
+  return typeof waarde === 'string' ? waarde : '';
+}
+
+export function setWerkmap(pad: string): string {
+  const schoon = typeof pad === 'string' ? pad.trim() : '';
+  saveSettings({ werkmap: schoon });
+  return schoon;
 }
 
 export function managerGebruik(manager: string, nu: Date = new Date()): number {

@@ -1,4 +1,6 @@
 import type { ChatMessage, RouteType, TaskRecord, WorkflowStep } from '../src/types.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   appendAudit,
   beginCitrepRonde,
@@ -6,12 +8,20 @@ import {
   eindigCitrepRonde,
   getManagerSeats,
   getMemories,
+  getProgrammas,
+  getWerkmap,
   isKillSwitchActive,
 } from './db.ts';
 import type { RondeBron } from './db.ts';
 import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
 import { claudeMetVallback } from './managers.ts';
+import { Taken } from './taken.ts';
+import { Uitdelen } from './uitdelen.ts';
+import { maakProgramma } from './programma.ts';
+import { mag } from './toestemming.ts';
+
+const taken = new Taken(db, getWerkmap());
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -180,6 +190,204 @@ export interface ChatExecutionResult {
   pendingApprovalId: number | null;
 }
 
+export function detecteerTaak(prompt: string): { opdracht: string; uitvoerder: string | null } | null {
+  const lower = prompt.toLowerCase().trim();
+
+  const m1 = lower.match(/^maak een taak:\s*(.+)/s);
+  if (m1) return { opdracht: m1[1].trim(), uitvoerder: null };
+
+  const m2 = lower.match(/^zet\s+(kilo|opencode)\s+aan\s+(.+)/s);
+  if (m2) return { opdracht: m2[2].trim(), uitvoerder: m2[1] };
+
+  const m3 = lower.match(/^laat iemand\s+(kilo|opencode)\s+(.+)/s);
+  if (m3) return { opdracht: m3[2].trim(), uitvoerder: m3[1] };
+
+  const m4 = lower.match(/^laat iemand\s+(.+)/s);
+  if (m4) return { opdracht: m4[1].trim(), uitvoerder: null };
+
+  return null;
+}
+
+async function verwerkTaakuitdeel(
+  sessionId: string,
+  prompt: string,
+  taak: { opdracht: string; uitvoerder: string | null },
+  userMsgId: number,
+  tsStart: string
+): Promise<ChatExecutionResult> {
+  if (isKillSwitchActive()) throw noodstopFout();
+  if (usableProviders().length === 0) throw new Error(noAiMessage());
+
+  const werkmap = getWerkmap();
+  if (!werkmap) {
+    throw new Error('Geen werkmap ingesteld. Stel een werkmap in bij Instellingen alvorens taken uit te delen.');
+  }
+  // Valideer werkmap met realpath + path.relative: moet een bestaande, toegestane map zijn.
+  let werkmapEcht: string;
+  try {
+    werkmapEcht = fs.realpathSync(werkmap);
+  } catch {
+    throw new Error(`Werkmap "${werkmap}" bestaat niet of is niet toegankelijk.`);
+  }
+
+  const actie = {
+    soort: 'taak-uitdelen',
+    omschrijving: 'Een taak uitdelen aan een gratis AI',
+    inhoud: taak.opdracht,
+    doel: taak.uitvoerder ?? '',
+  };
+  const beslissing = mag(actie, werkmapEcht);
+
+  const programmaInstellingen = getProgrammas();
+  const uitvoerderNaam = taak.uitvoerder ?? programmaInstellingen.find((p) => p.aan)?.id;
+  if (!uitvoerderNaam) {
+    throw new Error('Geen programma ingeschakeld. Schakel een programma in bij Instellingen.');
+  }
+  const nakijkers = programmaInstellingen.filter((p) => p.aan && p.id !== uitvoerderNaam);
+  const nakijker = nakijkers.length > 0 ? nakijkers[0].id : null;
+  if (!nakijker) {
+    throw new Error('Geen nakijker beschikbaar. Schakel een tweede programma in.');
+  }
+
+  if (beslissing === 'eerst-ja') {
+    const ts = nowIso();
+
+    // Maak een taken-tabel rij (klaargezet) zodat de taak uitgevoerd kan worden na goedkeuring.
+    const takenTaak = taken.maak(taak.opdracht);
+
+    const apprInsert = db.prepare(
+      `INSERT INTO approvals (task_id, title, description, tool_name, payload_json, status, decided_at, created_at)
+       VALUES (NULL, ?, ?, ?, ?, 'pending', NULL, ?)`
+    ).run(
+      'Taak uitdelen',
+      `Lola wil de volgende taak uitdelen: ${taak.opdracht}`,
+      'taak_uitdelen',
+      JSON.stringify({ prompt: taak.opdracht, uitvoerder: uitvoerderNaam, takenId: takenTaak.id }),
+      ts
+    );
+    const pendingApprovalId = Number(apprInsert.lastInsertRowid);
+    appendAudit('taak_uitdelen', 'systeem', 'WACHT_OP_JA', `${taak.opdracht} via ${uitvoerderNaam}`);
+
+    const userMessage = db.prepare('SELECT * FROM messages WHERE id = ?').get(userMsgId) as unknown as ChatMessage;
+    const assistantMessage: ChatMessage = {
+      id: -pendingApprovalId,
+      session_id: sessionId,
+      role: 'assistant',
+      content: `Ik heb jouw goedkeuring nodig voordat ik de taak "${taak.opdracht}" uitdeel aan ${uitvoerderNaam}. Kies Goed of Nee.`,
+      short_content: `Goedkeuring vereist: taak uitdelen aan ${uitvoerderNaam}`,
+      route_type: null,
+      source_model: null,
+      tokens_in: 0,
+      tokens_out: 0,
+      latency_ms: 0,
+      thumb: 0,
+      approval_id: pendingApprovalId,
+      created_at: ts,
+    };
+
+    const taskTitle = taak.opdracht.length > 34 ? taak.opdracht.slice(0, 32).trim() + '…' : taak.opdracht;
+    const taskInsert = db.prepare(
+      `INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(sessionId, taskTitle, 'big_work', 'approval', JSON.stringify([]), tsStart, ts);
+    const taskId = Number(taskInsert.lastInsertRowid);
+    if (pendingApprovalId) {
+      db.prepare('UPDATE approvals SET task_id = ? WHERE id = ?').run(taskId, pendingApprovalId);
+    }
+
+    return {
+      userMessage,
+      assistantMessage,
+      task: {
+        id: taskId,
+        session_id: sessionId,
+        title: taskTitle,
+        route_type: 'big_work',
+        status: 'approval',
+        steps: [],
+        created_at: tsStart,
+        updated_at: ts,
+      },
+      pendingApprovalId,
+    };
+  }
+
+  // 'vanzelf': maak de taak en deel uit
+  const programma = maakProgramma({ id: uitvoerderNaam, commando: uitvoerderNaam, vasteArgumenten: [] });
+  const uitdeler = new Uitdelen({ db, uitvoerder: uitvoerderNaam, nakijker, programma, werkmap });
+  const dbTaak = taken.maak(taak.opdracht);
+  const resultaat = await uitdeler.verwerkVolgendeTaak();
+
+  const tsEnd = nowIso();
+  const taskTitle = taak.opdracht.length > 34 ? taak.opdracht.slice(0, 32).trim() + '…' : taak.opdracht;
+  let status: 'done' | 'approval' = 'done';
+  let inhoud = '';
+  let shortInhoud = '';
+
+  if (resultaat.soort === 'geslaagd') {
+    status = 'done';
+    inhoud = `De taak "${taak.opdracht}" is uitgevoerd door ${uitvoerderNaam} en automatisch nagekeken. Resultaat is klaar.`;
+    shortInhoud = `Taak klaar: ${taak.opdracht.slice(0, 60)}`;
+  } else if (resultaat.soort === 'naar-andere-ai') {
+    status = 'done';
+    inhoud = `De taak "${taak.opdracht}" is teruggezet naar klaargezet (${resultaat.reden}). Een andere AI kan hem oppakken.`;
+    shortInhoud = `Taak teruggezet: ${taak.opdracht.slice(0, 60)}`;
+  } else if (resultaat.soort === 'herkansing-mislukt') {
+    status = 'done';
+    inhoud = `De taak "${taak.opdracht}" is mislukt na maximaal 2 herkansingen (${resultaat.reden}).`;
+    shortInhoud = `Taak mislukt: ${taak.opdracht.slice(0, 60)}`;
+  } else if (resultaat.soort === 'program-fout') {
+    status = 'done';
+    inhoud = `De taak "${taak.opdracht}" kon niet worden uitgevoerd: ${resultaat.melding}`;
+    shortInhoud = `Taak fout: ${taak.opdracht.slice(0, 60)}`;
+  } else {
+    status = 'done';
+    inhoud = `De taak "${taak.opdracht}" is gestopt.`;
+    shortInhoud = `Taak gestopt: ${taak.opdracht.slice(0, 60)}`;
+  }
+
+  const taskInsert = db.prepare(
+    `INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(sessionId, taskTitle, 'big_work', status, JSON.stringify([]), tsStart, tsEnd);
+  const taskId = Number(taskInsert.lastInsertRowid);
+
+  const userMessage = db.prepare('SELECT * FROM messages WHERE id = ?').get(userMsgId) as unknown as ChatMessage;
+  const asstInsert = db.prepare(
+    `INSERT INTO messages (session_id, role, content, short_content, route_type, source_model, tokens_in, tokens_out, latency_ms, thumb, approval_id, created_at)
+     VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+  ).run(
+    sessionId,
+    inhoud,
+    shortInhoud,
+    'big_work',
+    `${uitvoerderNaam} (taak)`,
+    estimateTokens(prompt),
+    estimateTokens(inhoud),
+    0,
+    null,
+    tsEnd
+  );
+  const asstMsgId = Number(asstInsert.lastInsertRowid);
+  const assistantMessage = db.prepare('SELECT * FROM messages WHERE id = ?').get(asstMsgId) as unknown as ChatMessage;
+
+  return {
+    userMessage,
+    assistantMessage,
+    task: {
+      id: taskId,
+      session_id: sessionId,
+      title: taskTitle,
+      route_type: 'big_work',
+      status,
+      steps: [],
+      created_at: tsStart,
+      updated_at: tsEnd,
+    },
+    pendingApprovalId: null,
+  };
+}
+
 export async function handleChatTurn(
   sessionId: string,
   prompt: string,
@@ -227,6 +435,12 @@ export async function handleChatTurn(
     )
     .run(sessionId, cleanPrompt, cleanPrompt, estimateTokens(cleanPrompt), tsStart);
   const userMsgId = Number(userInsert.lastInsertRowid);
+
+  // ── Taak uit het gesprek: "laat iemand ...", "zet Kilo aan ...", "maak een taak: ..." ──
+  const taakOpdracht = detecteerTaak(cleanPrompt);
+  if (taakOpdracht) {
+    return await verwerkTaakuitdeel(sessionId, cleanPrompt, taakOpdracht, userMsgId, tsStart);
+  }
 
   // Recent conversation context (last 6 messages)
   const historyRows = db

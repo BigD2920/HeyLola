@@ -101,6 +101,13 @@ export interface ManagerInstellingen {
   claude: ManagerInstelling;
 }
 
+export interface ProgrammaInstelling {
+  id: string;
+  naam: string;
+  commando: string;
+  aan: boolean;
+}
+
 export interface ApprovalRecord {
   id: number;
   task_id: number | null;
@@ -199,6 +206,8 @@ export interface LolaSettings {
   activeProject: string;
   projects: string[];
   skills: Array<{ id: string; name: string; description: string; enabled: boolean }>;
+  programmas: ProgrammaInstelling[];
+  werkmap: string;
   managerInstelling?: ManagerInstelling;
 }
 

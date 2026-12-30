@@ -28,6 +28,48 @@ export type JaOpties = {
 
 const VIJF_MINUTEN = 5 * 60_000;
 
+import fs from 'node:fs';
+import path from 'node:path';
+
+function padBinnenWerkmap(pad: string, werkmap: string): boolean {
+  try {
+    const werkEcht = fs.realpathSync(werkmap);
+    const padEcht = fs.realpathSync(pad);
+    const relatief = path.relative(werkEcht, padEcht);
+    return !relatief.startsWith('..') && !path.isAbsolute(relatief);
+  } catch {
+    // Pad bestaat niet of is niet toegankelijk: kan niet verifiëren, blokkeer niet (voorkomt false positives op URLs/API-paden)
+    return true;
+  }
+}
+
+function paddenInTekst(tekst: string): string[] {
+  const paden: string[] = [];
+
+  // Windows absolute pads: C:\... of C:/...
+  const winRe = /(?:^|[^\w])([a-zA-Z]:[\\/][^\s"'<>|]*)/g;
+  let m;
+  while ((m = winRe.exec(tekst))) {
+    const pad = m[1];
+    if (/^https?:/i.test(pad)) continue;
+    paden.push(pad);
+  }
+
+  // Unix absolute pads: /pad/... maar niet http://, https:// of file:// URLs
+  const unixRe = /(?:^|[^\w:])(\/[^\s"'<>|]*)/g;
+  while ((m = unixRe.exec(tekst))) {
+    const pad = m[1];
+    if (/^https?:\/\//i.test(pad) || /^file:\/\//i.test(pad)) continue;
+    paden.push(pad);
+  }
+
+  // Relatieve ..-paden
+  const relRe = /\.\.[\\/][^\s"'<>|]*/g;
+  while ((m = relRe.exec(tekst))) paden.push(m[0]);
+
+  return paden;
+}
+
 const NOOIT_REGELS = [
   /wachtwoord|paswoord|password|passwd|passphrase|sleutel|token|geheim|credential|pincode/,
   /(?<!\p{L})secrets?(?!\p{L})|api[\s_-]*key|private[\s_-]*key/u,
@@ -102,10 +144,15 @@ function magVanzelf(actie: Actie): boolean {
   return !(soort.startsWith('test') && EXTRA_OPDRACHT.test(velden[1]));
 }
 
-export function mag(actie: Actie): Beslissing {
+export function mag(actie: Actie, werkmap?: string): Beslissing {
   const tekst = tekstVan(actie);
   if (NOOIT_REGELS.some((r) => r.test(tekst))) return 'nooit';
   if (EERST_JA_REGELS.some((r) => r.test(tekst))) return 'eerst-ja';
+  if (werkmap) {
+    for (const pad of paddenInTekst(tekst)) {
+      if (!padBinnenWerkmap(pad, werkmap)) return 'nooit';
+    }
+  }
   // Alleen de soort kan iets vrijgeven. Vrije tekst (van een webpagina of een AI) kan enkel strenger maken.
   return magVanzelf(actie) ? 'vanzelf' : 'eerst-ja';
 }

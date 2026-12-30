@@ -2,7 +2,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { Taken } from './taken.ts';
+import { Taken, type Taak } from './taken.ts';
 import { type Programma } from './programma.ts';
 import { nakijk, type TestResultaat, type Wijziging } from './nakijken.ts';
 
@@ -52,7 +52,7 @@ export class Uitdelen {
   private gestopt = false;
 
   constructor(opties: UitdelenOpties) {
-    this.taken = new Taken(opties.db);
+    this.taken = new Taken(opties.db, opties.werkmap);
     this.uitvoerder = opties.uitvoerder;
     this.nakijker = opties.nakijker;
     this.programma = opties.programma;
@@ -123,6 +123,11 @@ export class Uitdelen {
     const taak = this.taken.neemVolgende(this.uitvoerder);
     if (!taak) return { soort: 'gestopt', taakId: null };
 
+    return this.verwerkTaak(taak);
+  }
+
+  /** Verwerk een specifieke taak: maak worktree/branch, schrijf opdrachtbestand, voer programma uit. */
+  async verwerkTaak(taak: Taak): Promise<Uitkomst> {
     const branch = `ai/${this.uitvoerder}/${taak.id}`;
     const worktreePad = path.join(this.werkmap, `.wt-${taak.id}`);
     let schoongemaakt = false;

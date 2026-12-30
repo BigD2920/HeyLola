@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 export type TaakStand =
@@ -77,6 +79,7 @@ const OVERGANGEN: Record<TaakStand, readonly TaakStand[]> = {
 };
 
 const MAX_HERKANSINGEN = 2;
+const ACHT_MINUTEN = 8 * 60_000;
 
 function nu(): string {
   return new Date().toISOString();
@@ -119,9 +122,11 @@ function controleerVeld(naam: string, waarde: unknown): Error | null {
 
 export class Taken {
   private readonly db: DatabaseSync;
+  private readonly werkmap: string | null;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, werkmap?: string | null) {
     this.db = db;
+    this.werkmap = werkmap ?? null;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS taken (
         id TEXT PRIMARY KEY,
@@ -268,6 +273,14 @@ export class Taken {
       if (fout) throw fout;
     }
 
+    if (this.werkmap) {
+      try {
+        fs.realpathSync(this.werkmap);
+      } catch {
+        throw new Error(`Werkmap "${this.werkmap}" bestaat niet of is niet toegankelijk.`);
+      }
+    }
+
     const id = randomUUID();
     const gemaakt = nu();
     const stand = opties.stand ?? 'klaargezet';
@@ -357,20 +370,40 @@ export class Taken {
   }
 
   herstelNaStart(): Taak[] {
+    const nu = new Date().toISOString();
     return this.transactie<Taak[]>(() => {
       const rijen = this.db.prepare("SELECT * FROM taken WHERE stand = 'bezig' ORDER BY rowid ASC").all() as unknown as Rij[];
       const hersteld: Taak[] = [];
       for (const rij of rijen) {
-        const uitkomst = this.pasStandToe(
-          rij,
-          'mislukt',
-          {},
-          'systeem',
-          'Herstel na start: taak bleef bezig bij herstart.'
-        );
-        if (!uitkomst.ok) throw uitkomst.fout;
-        hersteld.push(uitkomst.taak);
+        this.db.prepare(
+          'UPDATE taken SET stand = ?, uitvoerder = NULL, nakijker = NULL, bewijs = NULL, gewijzigd = ? WHERE id = ?'
+        ).run('klaargezet', nu, rij.id);
+        this.log(rij.id, 'bezig', 'klaargezet', 'systeem', 'HERSTART', 'Herstel na start: taak bleef bezig bij herstart en wordt opnieuw aangeboden.');
+        hersteld.push(this.haal(rij.id)!);
       }
+      return hersteld;
+    });
+  }
+
+  herstelIdleTaken(nu: Date = new Date()): Taak[] {
+    const grens = new Date(nu.getTime() - ACHT_MINUTEN).toISOString();
+    return this.transactie<Taak[]>(() => {
+      const hersteld: Taak[] = [];
+
+      // Alleen 'bezig' taken langer dan 8 minuten zonder teken van leven worden gestopt.
+      // 'mislukt' taken worden NIET automatisch gereset — die moeten nagekeken/ergens anders heen.
+      const bezigRijen = this.db.prepare(
+        "SELECT * FROM taken WHERE stand = 'bezig' AND gewijzigd < ? ORDER BY rowid ASC"
+      ).all(grens) as unknown as Rij[];
+
+      for (const rij of bezigRijen) {
+        this.db.prepare(
+          'UPDATE taken SET stand = ?, uitvoerder = NULL, nakijker = NULL, bewijs = NULL, gewijzigd = ? WHERE id = ?'
+        ).run('klaargezet', nu.toISOString(), rij.id);
+        this.log(rij.id, 'bezig', 'klaargezet', 'systeem', 'IDLE_HERSTEL', `Taak stond te lang op bezig zonder teken van leven en wordt één keer opnieuw aangeboden.`);
+        hersteld.push(this.haal(rij.id)!);
+      }
+
       return hersteld;
     });
   }
