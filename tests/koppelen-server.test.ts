@@ -189,6 +189,7 @@ test('herstart met een bezige taak in de database draait herstelNaStart en deelt
 
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(path.join(serverData, 'lola.db'));
+  db.exec('PRAGMA busy_timeout = 5000;');
   db.prepare("UPDATE taken SET stand = 'bezig', uitvoerder = 'kilo' WHERE id = ?").run(id);
   db.close();
 

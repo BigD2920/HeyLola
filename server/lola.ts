@@ -261,6 +261,16 @@ function standaardMaakProgramma(instelling: ProgrammaInstelling): Programma {
   });
 }
 
+// Het hele PATH aflopen is op Windows traag en /api/status wordt vaak gevraagd: 30 seconden onthouden.
+const gevondenCache = new Map<string, { tot: number; gevonden: Promise<boolean> }>();
+function isGevonden(commando: string): Promise<boolean> {
+  const oud = gevondenCache.get(commando);
+  if (oud && oud.tot > Date.now()) return oud.gevonden;
+  const gevonden = vindUitvoerbaar(commando).then((pad) => pad !== null);
+  gevondenCache.set(commando, { tot: Date.now() + 30_000, gevonden });
+  return gevonden;
+}
+
 export function meekijkenGegevens(): { taken: Taak[]; limieten: MeekijkenLimiet[] } {
   const limieten = getProviders().map((p) => {
     const toestand: MeekijkenLimiet['toestand'] =
@@ -407,7 +417,7 @@ export class TaakKoppeling {
     const instellingen = leesInstellingen(this.db).programmas;
     return Promise.all(instellingen.map(async (p) => ({
       ...p,
-      gevonden: (await vindUitvoerbaar(p.commando)) !== null,
+      gevonden: await isGevonden(p.commando),
     })));
   }
 

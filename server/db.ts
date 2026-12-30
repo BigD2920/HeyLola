@@ -32,6 +32,8 @@ const KILL_SWITCH_PATH = path.join(DATA_DIR, 'KILL_SWITCH');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+// Een tweede proces (of Windows dat de vorige nog afsluit) mag niet meteen "database is locked" geven.
+db.exec('PRAGMA busy_timeout = 5000;');
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 

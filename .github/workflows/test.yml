@@ -33,8 +33,8 @@ jobs:
           $ok = $false
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep 2
-            try { $s = Invoke-RestMethod http://localhost:3000/api/status -TimeoutSec 2; $ok = $null -ne $s.killSwitch; if ($ok) { break } } catch {}
+            try { $s = Invoke-RestMethod http://localhost:3000/api/status -TimeoutSec 2; $ok = $null -ne $s.killSwitch; if ($ok) { break } } catch { $fout = $_.Exception.Message }
           }
           taskkill /T /F /PID $p.Id
-          if (-not $ok) { throw 'Lola startte niet via start-lola.cmd' }
+          if (-not $ok) { throw "Lola startte niet via start-lola.cmd: $fout $($s | Out-String)" }
           exit 0
