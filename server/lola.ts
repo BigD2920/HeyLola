@@ -20,7 +20,7 @@ import {
   isKillSwitchActive,
 } from './db.ts';
 import type { RondeBron } from './db.ts';
-import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
+import { NoodstopError, askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
 import { claudeMetVallback } from './managers.ts';
 import { Taken, type Taak } from './taken.ts';
@@ -872,6 +872,10 @@ export async function handleChatTurn(
   const memoryCtx = getMemoryContext();
   const riskyCheck = checkPolicyRisk(cleanPrompt);
 
+  const stopBijNoodstop = () => {
+    if (isKillSwitchActive()) throw new Error('NOODSTOP is actief. De lopende vraag is gestopt.');
+  };
+
   const withHistory = (text: string) => (historyText ? `Eerder gesprek:\n${historyText}\n\nNieuwe vraag: ${text}` : text);
 
   let fullAnswer = '';
@@ -936,7 +940,8 @@ Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinke
         try {
           const a = await askFirst(order, { input: withHistory(cleanPrompt), system: lens.instruction, thinking: 'minimal' });
           return { name: `${lens.name} · ${a.model}`, model: a.model, text: a.text };
-        } catch {
+        } catch (err) {
+          if (err instanceof NoodstopError) throw err;
           return null;
         }
       })
@@ -1093,6 +1098,9 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
       timestamp: nowIso(),
     });
 
+    // Noodstop tijdens de controle: stoppen vóór er een kaart met een voorbeeld van het antwoord komt.
+    stopBijNoodstop();
+
     if (riskyCheck) {
       finalTaskStatus = 'approval';
       const apprInsert = db
@@ -1127,13 +1135,8 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
     }
   }
 
-  // Ging de noodstop aan terwijl er gewerkt werd, dan komt er geen antwoord en geen kaart.
-  if (isKillSwitchActive()) {
-    if (pendingApprovalId) {
-      db.prepare("UPDATE approvals SET status = 'rejected', decided_at = ? WHERE id = ?").run(nowIso(), pendingApprovalId);
-    }
-    throw new Error('NOODSTOP is actief. De lopende vraag is gestopt.');
-  }
+  // Ging de noodstop aan terwijl er gewerkt werd, dan komt er geen antwoord.
+  stopBijNoodstop();
 
   steps.push({
     id: `step-ans-${Date.now()}`,

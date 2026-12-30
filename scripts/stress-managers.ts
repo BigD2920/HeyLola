@@ -21,10 +21,11 @@ const gratisVraag = async () => (invallers++, { tekst: 'ok', model: 'gratis-mode
 
 const kapot = await claudeMetVallback(1, 'plan', 'x', 'y', { programma: stuk('fout'), gratisVraag });
 const traag = await claudeMetVallback(2, 'controle', 'x', 'y', { programma: stuk('te-traag'), gratisVraag });
-const beide = await claudeMetVallback(1, 'plan', 'x', 'y', {
-  programma: stuk('fout'),
-  gratisVraag: async () => { throw new Error('geen AI beschikbaar'); },
-});
+const niets = async () => { throw new Error('geen AI beschikbaar'); };
+const beide = [
+  await claudeMetVallback(1, 'plan', 'x', 'y', { programma: stuk('fout'), gratisVraag: niets }),
+  await claudeMetVallback(2, 'controle', 'x', 'y', { programma: stuk('fout'), gratisVraag: niets }),
+];
 
 const geprobeerd = aanroepen;
 const voor = invallers;
@@ -45,9 +46,9 @@ clearTimeout(vangnet);
 setKillSwitch(false);
 
 console.log(JSON.stringify({
-  kapot: kapot.ok && kapot.invaller === true && geprobeerd === 3,
-  traag: traag.ok && traag.invaller === true && geprobeerd === 3,
-  beide: !beide.ok && !!beide.fout,
+  kapot: kapot.ok && kapot.invaller === true && geprobeerd === 4,
+  traag: traag.ok && traag.invaller === true && geprobeerd === 4,
+  beide: beide.every((u) => !u.ok && !!u.fout),
   noodMs: gestoptOp && knopOp ? gestoptOp - knopOp : -1,
   noodZonderInvaller: !nood.ok && invallers === voor,
 }));

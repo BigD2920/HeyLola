@@ -27,8 +27,10 @@ type Antwoord = (model: string, system: string) => { status?: number; text?: str
 
 export async function nepAi(antwoord: Antwoord) {
   let vragen = 0;
+  let afgebroken = 0;
   const server = http.createServer((req, res) => {
     let body = '';
+    res.on('close', () => { if (!res.writableFinished) afgebroken++; });
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       vragen++;
@@ -43,7 +45,7 @@ export async function nepAi(antwoord: Antwoord) {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   server.unref();
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, aantal: () => vragen, sluit: () => server.close() };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, aantal: () => vragen, afgebroken: () => afgebroken, sluit: () => server.close() };
 }
 
 export async function vrijePoort(): Promise<number> {

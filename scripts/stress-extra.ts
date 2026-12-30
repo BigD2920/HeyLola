@@ -101,7 +101,7 @@ export const extraProeven: Record<string, Proef> = {
     const u = await draaiManagers();
     return {
       verwacht: 'invaller neemt over; vallen beide weg dan een nette melding',
-      gemeten: `kapot: ${u.kapot ? 'invaller' : 'fout'}, traag: ${u.traag ? 'invaller' : 'fout'}, beide weg: ${u.beide ? 'nette melding' : 'fout'}`,
+      gemeten: `kapot: ${u.kapot ? 'invaller' : 'fout'}, traag: ${u.traag ? 'invaller' : 'fout'}, beide stoelen weg: ${u.beide ? 'nette melding' : 'fout'}`,
       geslaagd: u.kapot && u.traag && u.beide,
     };
   },
@@ -116,21 +116,63 @@ export const extraProeven: Record<string, Proef> = {
   },
 
   async 'noodstop tijdens een vraag'() {
-    const ai = await nepAi(() => ({ text: 'antwoord na de noodstop', wachtMs: 4000 }));
+    const ai = await nepAi(() => ({ text: 'antwoord na de noodstop', wachtMs: 8000 }));
     const l = await startLola({ aiUrl: ai.url });
     const lopend = chat(l, 'lange vraag');
-    await pauze(500);
+    // Pas drukken als de aanroep echt bij de AI is aangekomen.
+    for (let i = 0; i < 200 && ai.aantal() === 0; i++) await pauze(25);
+    const gestart = ai.aantal();
     const t = Date.now();
-    await post(l, '/api/kill-switch', { active: true });
+    const knop: any = await (await post(l, '/api/kill-switch', { active: true })).json();
     const uit = await lopend;
     const duur = Date.now() - t;
+    await pauze(1500);
+    const extra = ai.aantal() - gestart;
+    const verbroken = ai.afgebroken();
+    const antwoorden = (await berichten(l)).filter((m) => m.content.includes('antwoord na de noodstop')).filter((m) => m.role === 'assistant').length;
     const nieuw = (await chat(l, 'mag dit nog')).status;
-    const bewaard = (await berichten(l)).some((m) => m.content === 'antwoord na de noodstop');
+    const kaarten: any = await (await fetch(l.base + '/api/approvals')).json();
     await stop(l); ai.sluit();
+    const gestopt = uit.status === 500 && /NOODSTOP/.test(String(uit.data.error));
     return {
-      verwacht: 'lopende vraag binnen 1 s gestopt, geen antwoord bewaard, nieuwe vraag geweigerd',
-      gemeten: `lopende vraag klaar na ${duur} ms (status ${uit.status}), antwoord ${bewaard ? 'toch bewaard' : 'niet bewaard'}, nieuwe vraag status ${nieuw}`,
-      geslaagd: duur < 1000 && !bewaard && nieuw !== 200,
+      verwacht: 'binnen 1 s gestopt met noodstopmelding, verbinding met de AI verbroken, geen nieuwe aanroep, geen antwoord of kaart',
+      gemeten: `klaar na ${duur} ms (${gestopt ? 'noodstopmelding' : `status ${uit.status}`}), ${verbroken} verbinding verbroken, ${extra} nieuwe aanroepen, ${antwoorden} antwoorden, ${kaarten.approvals.length} kaarten`,
+      geslaagd: gestart === 1 && knop.killSwitch === true && gestopt && duur < 1000 && verbroken === 1 && extra === 0 && antwoorden === 0 && kaarten.approvals.length === 0 && nieuw !== 200,
+    };
+  },
+
+  async 'noodstop tijdens de denktank'() {
+    const ai = await nepAi(() => ({ text: 'te laat', wachtMs: 8000 }));
+    const l = await startLola({ aiUrl: ai.url });
+    const lopend = chat(l, 'denk mee', undefined, 'denktank');
+    for (let i = 0; i < 200 && ai.aantal() < 2; i++) await pauze(25);
+    await post(l, '/api/kill-switch', { active: true });
+    const uit = await lopend;
+    await stop(l); ai.sluit();
+    const melding = /NOODSTOP/.test(String(uit.data.error));
+    return {
+      verwacht: 'de noodstopmelding, niet "geen AI beschikbaar"',
+      gemeten: melding ? 'noodstopmelding' : String(uit.data.error),
+      geslaagd: melding,
+    };
+  },
+
+  async 'noodstop tijdens de controle van riskant werk'() {
+    let controle = 0;
+    const ai = await nepAi((_m, systeem) =>
+      /kijkt werk/.test(systeem) ? (controle++, { text: '{"goed":true}', wachtMs: 8000 }) : { text: 'concept' });
+    const l = await startLola({ aiUrl: ai.url, env: zonderClaude });
+    const lopend = chat(l, 'verstuur een mail naar de klant', undefined, 'big_work');
+    for (let i = 0; i < 200 && controle === 0; i++) await pauze(25);
+    await post(l, '/api/kill-switch', { active: true });
+    const uit = await lopend;
+    const kaarten: any = await (await fetch(l.base + '/api/approvals')).json();
+    await stop(l); ai.sluit();
+    const melding = /NOODSTOP/.test(String(uit.data.error));
+    return {
+      verwacht: 'noodstopmelding en geen goedkeuringskaart, ook geen afgewezen',
+      gemeten: `${controle} controle gestart, ${melding ? 'noodstopmelding' : `status ${uit.status}`}, ${kaarten.approvals.length} kaarten`,
+      geslaagd: controle === 1 && melding && kaarten.approvals.length === 0,
     };
   },
 
@@ -201,16 +243,24 @@ export const extraProeven: Record<string, Proef> = {
   },
 
   async 'twee schermen: geen dubbele managerstappen'() {
-    const ai = await nepAi(() => ({ text: 'ok', wachtMs: 100 }));
+    const ai = await nepAi((_m, systeem) => ({ text: /kijkt werk/.test(systeem) ? '{"goed":true}' : 'ok', wachtMs: 100 }));
     const l = await startLola({ aiUrl: ai.url, env: zonderClaude });
     const r = await Promise.all([chat(l, 'werkplan a', 'sa', 'big_work'), chat(l, 'werkplan b', 'sb', 'big_work')]);
     const aantal = ai.aantal();
+    const stappen: string[][] = [];
+    for (const sessie of ['sa', 'sb']) {
+      const db = new DatabaseSync(bestandDb(l.map), { readOnly: true });
+      const taak = db.prepare('SELECT steps_json FROM tasks WHERE session_id = ?').all(sessie) as { steps_json: string }[];
+      db.close();
+      stappen.push(taak.flatMap((t) => (JSON.parse(t.steps_json) as { label: string }[]).map((s) => s.label)));
+    }
     await stop(l); ai.sluit();
+    const elkEen = stappen.every((s) => ['Plan gemaakt', 'Uitwerking afgerond', 'Nagekeken'].every((label) => s.filter((x) => x === label).length === 1));
     const goed = r.filter((x) => x.status === 200).length;
     return {
-      verwacht: '2 antwoorden en precies 6 aanroepen (plan, werk, controle per vraag)',
-      gemeten: `${goed} antwoorden, ${aantal} aanroepen`,
-      geslaagd: goed === 2 && aantal === 6,
+      verwacht: '2 antwoorden, 6 aanroepen, per vraag één keer plan, uitwerking en nagekeken',
+      gemeten: `${goed} antwoorden, ${aantal} aanroepen, stappen per vraag ${elkEen ? 'elk één keer' : 'fout'}`,
+      geslaagd: goed === 2 && aantal === 6 && elkEen,
     };
   },
 
@@ -272,10 +322,11 @@ export const extraProeven: Record<string, Proef> = {
     const bewaard = (await berichten(na)).some((m) => m.content === 'voor de volle schijf');
     const daarna = (await chat(na, 'weer ruimte')).status;
     await stop(na); ai.sluit();
+    const schijfVol = /disk is full/i.test(String(fout?.data?.error));
     return {
       verwacht: 'foutmelding zonder crash; na vrijmaken is alles er nog en werkt het weer',
-      gemeten: `${fout ? `status ${fout.status}` : 'nooit vol geraakt'}, server ${nog ? 'draait' : 'weg'}, oude vraag ${bewaard ? 'bewaard' : 'kwijt'}, daarna status ${daarna}`,
-      geslaagd: fout?.status === 500 && nog && bewaard && daarna === 200,
+      gemeten: `${fout ? `status ${fout.status}${schijfVol ? ' (database vol)' : ` ${fout.data?.error}`}` : 'nooit vol geraakt'}, server ${nog ? 'draait' : 'weg'}, oude vraag ${bewaard ? 'bewaard' : 'kwijt'}, daarna status ${daarna}`,
+      geslaagd: fout?.status === 500 && schijfVol && nog && bewaard && daarna === 200,
     };
   },
 };

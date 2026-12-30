@@ -109,14 +109,14 @@ function gemini(): GoogleGenAI {
   return geminiClient;
 }
 
-async function callGemini(p: ProviderUsage, req: AiRequest): Promise<string> {
+async function callGemini(p: ProviderUsage, req: AiRequest, stop?: AbortSignal): Promise<string> {
   const res = await gemini().interactions.create({
     model: p.model,
     input: req.input,
     system_instruction: req.system,
     generation_config: { thinking_level: req.thinking || 'low' },
     store: false,
-  });
+  }, { signal: stop });
   return res.output_text || '';
 }
 
@@ -189,6 +189,7 @@ export async function askModel(p: ProviderUsage, req: AiRequest): Promise<AiAnsw
     // zodat opnieuw proberen lukt zodra het net terug is.
     const verbroken =
       (err as { status?: number }).status === undefined &&
+      !/timeout/i.test((err as Error).name) &&
       (err instanceof TypeError || /connection/i.test((err as Error).name));
     if (verbroken) {
       laatsteReden.set(p.model, REDEN_VERBINDING);
