@@ -28,6 +28,10 @@ after(() => {
   for (const map of [dataDir, basis]) fs.rmSync(map, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
+// Eén vast moment per testrun: zo springt de dagteller niet om als een test net over middernacht loopt.
+const START = new Date();
+const klok = () => START;
+
 beforeEach(() => {
   db.prepare("DELETE FROM manager_verbruik WHERE manager = 'claude'").run();
   db.prepare("DELETE FROM manager_cooldown WHERE manager = 'claude'").run();
@@ -82,16 +86,16 @@ test('na een limiet slaat de volgende vraag Claude over; de gratis invaller krij
   const { programma, staat } = nep({ soort: 'limiet', tot });
   const gratis = gratisRecorder();
 
-  const eerste = await claudeMetVallback(1, 'plan', 'de vraag', 'het systeem', { programma, gratisVraag: gratis.gratisVraag });
+  const eerste = await claudeMetVallback(1, 'plan', 'de vraag', 'het systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
   assert.equal(eerste.bron, 'gratis');
   assert.equal(eerste.invaller, true);
-  assert.equal(managerCooldownTot('claude'), tot);
-  assert.equal(managerGebruik('claude'), 1);
+  assert.equal(managerCooldownTot('claude', klok()), tot);
+  assert.equal(managerGebruik('claude', klok()), 1);
 
-  const tweede = await claudeMetVallback(1, 'plan', 'de vraag', 'het systeem', { programma, gratisVraag: gratis.gratisVraag });
+  const tweede = await claudeMetVallback(1, 'plan', 'de vraag', 'het systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
   assert.equal(tweede.bron, 'gratis');
   assert.equal(staat.vraagAanroepen, 1, 'Claude is maar een keer aangeroepen');
-  assert.equal(managerGebruik('claude'), 1, 'de teller groeit niet in de pauze');
+  assert.equal(managerGebruik('claude', klok()), 1, 'de teller groeit niet in de pauze');
   assert.deepEqual(gratis.gezien, [
     { tekst: 'de vraag', systeem: 'het systeem' },
     { tekst: 'de vraag', systeem: 'het systeem' },
@@ -103,13 +107,13 @@ test('dagmaximum 1: de eerste vraag gaat naar Claude, de tweede naar gratis', as
   const { programma, staat } = nep(antwoord());
   const gratis = gratisRecorder();
 
-  const eerste = await claudeMetVallback(1, 'plan', 'vraag een', 'systeem', { programma, gratisVraag: gratis.gratisVraag });
-  const tweede = await claudeMetVallback(1, 'plan', 'vraag twee', 'systeem', { programma, gratisVraag: gratis.gratisVraag });
+  const eerste = await claudeMetVallback(1, 'plan', 'vraag een', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
+  const tweede = await claudeMetVallback(1, 'plan', 'vraag twee', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
 
   assert.equal(eerste.bron, 'claude');
   assert.equal(tweede.bron, 'gratis');
   assert.equal(staat.vraagAanroepen, 1);
-  assert.equal(managerGebruik('claude'), 1);
+  assert.equal(managerGebruik('claude', klok()), 1);
 });
 
 test('twee vragen tegelijk bij maximum 1: precies een keer Claude, teller blijft 1', async () => {
@@ -118,13 +122,13 @@ test('twee vragen tegelijk bij maximum 1: precies een keer Claude, teller blijft
   const gratis = gratisRecorder();
 
   const [a, b] = await Promise.all([
-    claudeMetVallback(1, 'plan', 'vraag a', 'systeem', { programma, gratisVraag: gratis.gratisVraag }),
-    claudeMetVallback(2, 'controle', 'vraag b', 'systeem', { programma, gratisVraag: gratis.gratisVraag }),
+    claudeMetVallback(1, 'plan', 'vraag a', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok }),
+    claudeMetVallback(2, 'controle', 'vraag b', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok }),
   ]);
 
   assert.deepEqual([a.bron, b.bron].sort(), ['claude', 'gratis']);
   assert.equal(staat.vraagAanroepen, 1, 'geen dubbele vraag aan Claude');
-  assert.equal(managerGebruik('claude'), 1);
+  assert.equal(managerGebruik('claude', klok()), 1);
 });
 
 test('limiet met tijd in het verleden pauzeert een uur vanaf nu', async () => {
@@ -164,7 +168,7 @@ test('geen-login valt terug naar de gratis AI', async () => {
   const { programma } = nep({ soort: 'geen-login' });
   const gratis = gratisRecorder('noodplan');
 
-  const uit = await claudeMetVallback(1, 'plan', 'de vraag', 'het systeem', { programma, gratisVraag: gratis.gratisVraag });
+  const uit = await claudeMetVallback(1, 'plan', 'de vraag', 'het systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
 
   assert.equal(uit.ok, true);
   assert.equal(uit.bron, 'gratis');
@@ -177,7 +181,7 @@ test('gooit het programma toch, dan vangt claudeMetVallback het op en valt grati
   const { programma } = nep(antwoord(), { gooi: new Error('boem uit het programma') });
   const gratis = gratisRecorder();
 
-  const uit = await claudeMetVallback(1, 'plan', 'vraag', 'systeem', { programma, gratisVraag: gratis.gratisVraag });
+  const uit = await claudeMetVallback(1, 'plan', 'vraag', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
 
   assert.equal(uit.ok, true);
   assert.equal(uit.bron, 'gratis');
@@ -189,7 +193,7 @@ test('de standaard tijdslimiet van 90 seconden en de basis-map gaan mee naar het
   const { programma, staat } = nep(antwoord());
   const gratis = gratisRecorder();
 
-  await claudeMetVallback(1, 'plan', 'vraag', 'systeem', { programma, gratisVraag: gratis.gratisVraag });
+  await claudeMetVallback(1, 'plan', 'vraag', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
 
   assert.equal(staat.opties.length, 1);
   assert.equal(staat.opties[0].tijdslimietMs, 90_000);
@@ -219,7 +223,7 @@ test('een kapotte instellingenrij valt terug op standaard uit en Claude wordt ni
 
   const { programma, staat } = nep(antwoord());
   const gratis = gratisRecorder();
-  const uit = await claudeMetVallback(1, 'plan', 'vraag', 'systeem', { programma, gratisVraag: gratis.gratisVraag });
+  const uit = await claudeMetVallback(1, 'plan', 'vraag', 'systeem', { programma, gratisVraag: gratis.gratisVraag, nu: klok });
 
   assert.equal(uit.bron, 'gratis');
   assert.equal(staat.beschikbaarAanroepen, 0);
