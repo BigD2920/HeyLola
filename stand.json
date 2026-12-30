@@ -1,7 +1,7 @@
 {
- "tijd": 1798598226115,
- "pct": 75.8,
- "klaar": 9,
+ "tijd": 1798598823582,
+ "pct": 76.9,
+ "klaar": 10,
  "totaal": 13,
  "stappen": [
   {
@@ -69,10 +69,10 @@
   },
   {
    "naam": "5c: alles aan Lola koppelen",
-   "zin": "wordt nagekeken",
-   "p": 85,
-   "fase": 3,
-   "wie": "particle"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "7: meekijken",
