@@ -1,5 +1,5 @@
 {
- "tijd": 1798590425572,
+ "tijd": 1798591024937,
  "pct": 75.8,
  "klaar": 9,
  "totaal": 13,
@@ -69,10 +69,10 @@
   },
   {
    "naam": "5c: alles aan Lola koppelen",
-   "zin": "wordt getest",
+   "zin": "wordt gebouwd",
    "p": 85,
-   "fase": 2,
-   "wie": "herstel"
+   "fase": 1,
+   "wie": "claude-code"
   },
   {
    "naam": "7: meekijken",
