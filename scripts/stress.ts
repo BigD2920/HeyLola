@@ -62,7 +62,7 @@ export async function startLola(o: { aiUrl?: string; map?: string; port?: number
   const sleutels = o.aiUrl
     ? { GROQ_API_KEY: 'nep', OPENROUTER_API_KEY: 'nep', GROQ_BASE_URL: o.aiUrl, OPENROUTER_BASE_URL: o.aiUrl }
     : { GROQ_API_KEY: '', OPENROUTER_API_KEY: '' };
-  const kind = spawn(process.execPath, [TSX, 'server.ts', '--productie'], {
+  const kind = spawn(process.execPath, ['--import', 'tsx', 'server.ts', '--productie'], {
     cwd: ROOT,
     env: { ...process.env, GEMINI_API_KEY: '', HOST: '', DISABLE_HMR: '', PORT: String(port), LOLA_DATA_DIR: map, ...sleutels },
   });
