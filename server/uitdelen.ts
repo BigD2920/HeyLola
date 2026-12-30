@@ -1,10 +1,13 @@
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Taken } from './taken.ts';
 import { type Programma } from './programma.ts';
+import { echtPadBinnenWerkmap, padBinnenWerkmap } from './toestemming.ts';
 import { nakijk, type TestResultaat, type Wijziging } from './nakijken.ts';
+
+const TSX_IMPORT = import.meta.resolve('tsx');
 
 const MAX_HERKANSINGEN = 2;
 const OPDRACHT_BESTAND = 'opdracht.txt';
@@ -33,11 +36,56 @@ export interface UitdelenOpties {
   werkmap: string;
   tijdslimietMs?: number;
   voerTestenUit?: (map: string) => Promise<TestResultaat[]>;
+  stop?: AbortSignal;
 }
 
 function genummerdeLijst(problemen: string[]): string {
   const regels = problemen.map((p, i) => `${i + 1}. ${p}`);
   return `De vorige poging is afgewezen. Los deze problemen op:\n${regels.join('\n')}`;
+}
+
+function parseTap(uitvoer: string): TestResultaat[] {
+  const testen: TestResultaat[] = [];
+  for (const regel of String(uitvoer).split(/\r?\n/)) {
+    const m = regel.match(/^(?:not\s+)?ok\b(.*)$/);
+    if (!m) continue;
+    const geslaagd = !regel.startsWith('not ok');
+    const naam = m[1].replace(/^\s+\d+\s+-\s+/, '').replace(/^\s+/, '').replace(/\s+#.*$/, '').trim() || 'test';
+    testen.push({ testNaam: naam, geslaagd, overgeslagen: regel.includes('# skip'), heeftAsserties: true });
+  }
+  return testen;
+}
+
+export function draaiTestenInMap(map: string): Promise<TestResultaat[]> {
+  const geweigerd = (): TestResultaat[] => [
+    { testNaam: 'testen', geslaagd: false, overgeslagen: false, heeftAsserties: true },
+  ];
+  try {
+    const mapEcht = fs.realpathSync(map);
+    if (!padBinnenWerkmap('tests', mapEcht)) return Promise.resolve(geweigerd());
+    const mapTests = path.join(mapEcht, 'tests');
+    const bestanden: string[] = [];
+    for (const naam of fs.existsSync(mapTests) ? fs.readdirSync(mapTests) : []) {
+      if (!naam.endsWith('.test.ts')) continue;
+      const echt = echtPadBinnenWerkmap(path.join('tests', naam), mapEcht);
+      if (!echt || !padBinnenWerkmap(path.relative(mapEcht, echt), mapEcht)) return Promise.resolve(geweigerd());
+      bestanden.push(echt);
+    }
+    if (bestanden.length === 0) return Promise.resolve([]);
+    const omgeving = { ...process.env };
+    delete omgeving.NODE_OPTIONS;
+    delete omgeving.NODE_TEST_CONTEXT;
+    const uitvoer = execFileSync(process.execPath, ['--import', TSX_IMPORT, '--test', '--test-reporter=tap', ...bestanden], {
+      cwd: mapEcht,
+      env: omgeving,
+      stdio: 'pipe',
+      encoding: 'utf8',
+      timeout: 120_000,
+    });
+    return Promise.resolve(parseTap(uitvoer));
+  } catch {
+    return Promise.resolve(geweigerd());
+  }
 }
 
 export class Uitdelen {
@@ -49,6 +97,7 @@ export class Uitdelen {
   private readonly werkmap: string;
   private readonly tijdslimietMs: number;
   private readonly voerTestenUit: (map: string) => Promise<TestResultaat[]>;
+  private readonly abortController = new AbortController();
   private gestopt = false;
 
   constructor(opties: UitdelenOpties) {
@@ -59,13 +108,24 @@ export class Uitdelen {
     this.git = opties.git ?? this.echteGit();
     this.werkmap = opties.werkmap;
     this.tijdslimietMs = opties.tijdslimietMs ?? 120_000;
-    this.voerTestenUit = opties.voerTestenUit ?? ((map) => this.standaardTesten(map));
+    this.voerTestenUit = opties.voerTestenUit ?? draaiTestenInMap;
+    if (opties.stop) {
+      if (opties.stop.aborted) this.abortController.abort();
+      else opties.stop.addEventListener('abort', () => this.abortController.abort(), { once: true });
+    }
   }
 
   private echteGit(): GitBewerkingen {
     const userArgs = ['-c', 'user.email=lola@lokaal', '-c', 'user.name=lola'];
     return {
       maakBranch: async (branch: string) => {
+        try {
+          execFileSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], {
+            cwd: this.werkmap,
+            stdio: 'pipe',
+          });
+          return;
+        } catch {}
         execFileSync('git', [...userArgs, 'branch', branch], { cwd: this.werkmap, stdio: 'pipe' });
       },
       maakWorktree: async (pad: string, branch: string) => {
@@ -76,7 +136,8 @@ export class Uitdelen {
           execFileSync('git', ['worktree', 'remove', '--force', pad], { cwd: this.werkmap, stdio: 'pipe' });
         } catch {}
         try {
-          fs.rmSync(pad, { recursive: true, force: true });
+          if (fs.lstatSync(pad).isSymbolicLink()) fs.unlinkSync(pad);
+          else fs.rmSync(pad, { recursive: true, force: true });
         } catch {}
       },
       commitInWorktree: async (pad: string, bericht: string) => {
@@ -86,35 +147,9 @@ export class Uitdelen {
     };
   }
 
-  private async standaardTesten(map: string): Promise<TestResultaat[]> {
-    try {
-      const uitvoer = execSync('npx tsx --test --test-reporter=tap "tests/*.test.ts"', {
-        cwd: map,
-        stdio: 'pipe',
-        encoding: 'utf8',
-        timeout: this.tijdslimietMs,
-      });
-      return this.parseTap(uitvoer);
-    } catch {
-      return [{ testNaam: 'testen', geslaagd: false, overgeslagen: false, heeftAsserties: true }];
-    }
-  }
-
-  private parseTap(uitvoer: string): TestResultaat[] {
-    const testen: TestResultaat[] = [];
-    const regels = String(uitvoer).split(/\r?\n/);
-    for (const regel of regels) {
-      const m = regel.match(/^(?:not\s+)?ok\b(.*)$/);
-      if (!m) continue;
-      const geslaagd = !regel.startsWith('not ok');
-      const naam = m[1].replace(/^\s+/, '').replace(/\s+#.*$/, '').trim() || 'test';
-      testen.push({ testNaam: naam, geslaagd, overgeslagen: regel.includes('# skip'), heeftAsserties: true });
-    }
-    return testen;
-  }
-
   async stop(): Promise<void> {
     this.gestopt = true;
+    this.abortController.abort();
   }
 
   async verwerkVolgendeTaak(): Promise<Uitkomst> {
@@ -125,18 +160,45 @@ export class Uitdelen {
 
     const branch = `ai/${this.uitvoerder}/${taak.id}`;
     const worktreePad = path.join(this.werkmap, `.wt-${taak.id}`);
+    let gitGestart = false;
     let schoongemaakt = false;
     const schoon = async (): Promise<void> => {
       if (schoongemaakt) return;
       schoongemaakt = true;
+      try {
+        if (fs.lstatSync(worktreePad).isSymbolicLink()) {
+          fs.unlinkSync(worktreePad);
+          return;
+        }
+      } catch {}
       await this.git.verwijderWorktree(worktreePad).catch(() => {});
     };
 
+    const weigerBuiten = async (): Promise<Uitkomst> => {
+      if (gitGestart) await schoon();
+      await this.taken.zet(taak.id, 'mislukt');
+      return { soort: 'program-fout', taakId: taak.id, melding: 'Pad buiten de werkmap geweigerd.' };
+    };
+
     try {
+      const werkEcht = fs.realpathSync(this.werkmap);
+      const werkRel = path.relative(this.werkmap, worktreePad);
+      const voorEcht = echtPadBinnenWerkmap(werkRel, this.werkmap);
+      const relatiefNaarWerkmap = voorEcht ? path.relative(werkEcht, voorEcht) : '';
+      if (!voorEcht || (relatiefNaarWerkmap !== '' && !padBinnenWerkmap(relatiefNaarWerkmap, werkEcht))) {
+        return await weigerBuiten();
+      }
+      gitGestart = true;
       await this.git.maakBranch(branch);
       await this.git.maakWorktree(worktreePad, branch);
 
-      fs.writeFileSync(path.join(worktreePad, OPDRACHT_BESTAND), taak.opdracht, 'utf8');
+      const worktreeEcht = echtPadBinnenWerkmap(werkRel, this.werkmap);
+      if (!worktreeEcht || werkEcht === worktreeEcht
+        || !padBinnenWerkmap(path.relative(werkEcht, worktreeEcht), werkEcht)
+        || !padBinnenWerkmap(OPDRACHT_BESTAND, worktreeEcht)) {
+        return await weigerBuiten();
+      }
+      fs.writeFileSync(path.join(worktreeEcht, OPDRACHT_BESTAND), taak.opdracht, 'utf8');
 
       const vasteZin = `Voer de opdracht uit die in het bestand ${OPDRACHT_BESTAND} staat.`;
       let poging = 0;
@@ -151,12 +213,18 @@ export class Uitdelen {
         const tekst = poging === 0 ? vasteZin : genummerdeLijst(problemen);
         const antwoord = await this.programma.vraag(tekst, {
           tijdslimietMs: this.tijdslimietMs,
-          map: worktreePad,
-          stop: new AbortController().signal,
+          map: worktreeEcht,
+          stop: this.abortController.signal,
         });
 
-        if (this.gestopt) {
+        if (this.gestopt || antwoord.soort === 'gestopt') {
           await schoon();
+          try {
+            const huidig = this.taken.haal(taak.id);
+            if (huidig && (huidig.stand === 'bezig' || huidig.stand === 'wacht-op-ja')) {
+              await this.taken.zet(taak.id, 'gestopt');
+            }
+          } catch {}
           return { soort: 'gestopt', taakId: taak.id };
         }
 
@@ -167,12 +235,12 @@ export class Uitdelen {
           return { soort: 'program-fout', taakId: taak.id, melding };
         }
 
-        const wijzigingen = this.leesWijzigingen(worktreePad);
-        const testen = await this.voerTestenUit(worktreePad);
-        const resultaat = nakijk(wijzigingen, { testen, werkmap: worktreePad });
+        const wijzigingen = this.leesWijzigingen(worktreeEcht);
+        const testen = await this.voerTestenUit(worktreeEcht);
+        const resultaat = nakijk(wijzigingen, { testen, werkmap: worktreeEcht });
 
         if (resultaat.toegestaan) {
-          await this.git.commitInWorktree(worktreePad, `Taak ${taak.id}: ${taak.opdracht}`);
+          await this.git.commitInWorktree(worktreeEcht, `Taak ${taak.id}: ${taak.opdracht}`);
           await this.taken.zet(taak.id, 'nakijken', { nakijker: this.nakijker });
           await this.taken.zet(taak.id, 'klaar', { bewijs: 'tests groen en automatisch nagekeken' });
           await schoon();
@@ -209,27 +277,23 @@ export class Uitdelen {
     }
   }
 
-  private leesWijzigingen(worktreePad: string): Wijziging[] {
+  private leesWijzigingen(worktreeEcht: string): Wijziging[] {
     const wijzigingen: Wijziging[] = [];
-    if (!fs.existsSync(worktreePad)) return wijzigingen;
-    let werkEcht: string;
+    let basis: string;
     try {
-      werkEcht = fs.realpathSync(worktreePad);
+      basis = fs.realpathSync(worktreeEcht);
     } catch {
       return wijzigingen;
     }
-    for (const entry of fs.readdirSync(worktreePad, { recursive: true })) {
-      const fullPath = path.join(worktreePad, String(entry));
+    for (const entry of fs.readdirSync(basis, { recursive: true })) {
+      const relPath = path.relative(basis, path.join(basis, String(entry))).split(path.sep).join('/');
+      if (!padBinnenWerkmap(relPath, basis)) continue;
+      const segmenten = relPath.split('/');
+      if (segmenten.some((s) => s.startsWith('.'))) continue;
+      if (relPath === OPDRACHT_BESTAND) continue;
+      const fullPath = path.join(basis, relPath);
       try {
-        const stat = fs.statSync(fullPath);
-        if (!stat.isFile()) continue;
-        const echt = fs.realpathSync(fullPath);
-        const relatief = path.relative(werkEcht, echt);
-        if (relatief.startsWith('..') || path.isAbsolute(relatief)) continue;
-        const relPath = path.relative(worktreePad, fullPath);
-        const segmenten = relPath.split(path.sep);
-        if (segmenten.some((s) => s.startsWith('.'))) continue;
-        if (relPath === OPDRACHT_BESTAND) continue;
+        if (!fs.statSync(fullPath).isFile()) continue;
         const inhoud = fs.readFileSync(fullPath, 'utf8');
         wijzigingen.push({ pad: relPath, inhoud });
       } catch {}

@@ -45,7 +45,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecide, 
               {isPending ? 'Wacht op jouw klik' : approval.status === 'approved' ? 'Goedgekeurd' : 'Geweigerd'}
             </span>
           </div>
-          <p className="mt-1.5 text-sm leading-relaxed" style={{ color: 'var(--lola-text-muted)' }}>
+          <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--lola-text-muted)' }}>
             {approval.description}
           </p>
 

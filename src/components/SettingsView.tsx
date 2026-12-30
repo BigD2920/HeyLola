@@ -14,6 +14,7 @@ import {
   Trash2,
   RotateCcw,
   ShieldAlert,
+  FolderOpen,
 } from 'lucide-react';
 import type {
   ApprovalRecord,
@@ -22,7 +23,9 @@ import type {
   LolaSettings,
   ManagerSeatStatus,
   MemoryItem,
+  ProgrammaInstelling,
   ProviderUsage,
+  Taak,
 } from '../types';
 import { LOLA_THEMES } from '../themes/themes';
 import type { NederlandseStem } from '../stemmen';
@@ -38,7 +41,8 @@ export type SettingsTab =
   | 'geheugen'
   | 'goedkeuringen'
   | 'algemeen'
-  | 'agents';
+  | 'agents'
+  | 'taken';
 
 interface SettingsViewProps {
   activeTab: SettingsTab;
@@ -75,6 +79,8 @@ interface SettingsViewProps {
   stemMelding: string | null;
   onKiesStem: (id: string) => Promise<void> | void;
   onLuisterStem: (id: string) => void;
+  taken: Taak[];
+  onStopTaak: (id: string) => Promise<void>;
 }
 
 const SETTINGS_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
@@ -88,6 +94,7 @@ const SETTINGS_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactN
   { id: 'goedkeuringen', label: '8. Goedkeuringen', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'algemeen', label: '9. Algemeen', icon: <Sliders className="w-4 h-4" /> },
   { id: 'agents', label: '10. Agents', icon: <Award className="w-4 h-4" /> },
+  { id: 'taken', label: "11. Taken & programma's", icon: <FolderOpen className="w-4 h-4" /> },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -118,6 +125,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   stemMelding,
   onKiesStem,
   onLuisterStem,
+  taken,
+  onStopTaak,
 }) => {
   const [memCategory, setMemCategory] = useState('Voorkeur');
   const [memText, setMemText] = useState('');
@@ -133,10 +142,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const claudeInstelling = settings.managerInstelling ?? { enabled: false, dagMaximum: 10 };
   const [dagMaximum, setDagMaximum] = useState(claudeInstelling.dagMaximum);
+  const [werkmapTekst, setWerkmapTekst] = useState(settings.werkmap ?? '');
 
   useEffect(() => {
     setDagMaximum(claudeInstelling.dagMaximum);
   }, [claudeInstelling.dagMaximum]);
+
+  useEffect(() => {
+    setWerkmapTekst(settings.werkmap ?? '');
+  }, [settings.werkmap]);
+
+  const zetProgramma = (id: string, deel: Partial<ProgrammaInstelling>) =>
+    onUpdateSettings({
+      programmas: settings.programmas.map((p) => (p.id === id ? { ...p, ...deel } : p)),
+    });
 
   const zetClaude = (deel: Partial<typeof claudeInstelling>) =>
     onUpdateSettings({ managerInstelling: { ...claudeInstelling, ...deel } });
@@ -1040,6 +1059,135 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             runningRound={runningCitrepRound}
             error={citrepError}
           />
+        )}
+
+        {/* 11. TAKEN & PROGRAMMA'S */}
+        {activeTab === 'taken' && (
+          <div className="space-y-5">
+            <div
+              className="rounded-2xl p-5 border space-y-3"
+              style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
+            >
+              <div>
+                <h2 className="font-display text-xl font-bold">Werkmap</h2>
+                <p className="text-sm mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
+                  Standaard geen. Zonder werkmap deelt Lola niets uit en zegt ze dat. Alleen bestanden in het echte pad van deze map worden geopend.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={werkmapTekst}
+                  onChange={(e) => setWerkmapTekst(e.target.value)}
+                  placeholder="Pad naar je projectmap"
+                  aria-label="Werkmap"
+                  className="flex-1 px-3 py-2 rounded-xl border text-sm"
+                  style={{ backgroundColor: 'var(--lola-bg)', borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => void onUpdateSettings({ werkmap: werkmapTekst.trim() || null })}
+                  className="px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer whitespace-nowrap"
+                  style={{ backgroundColor: 'var(--lola-accent)', color: 'var(--lola-accent-contrast)' }}
+                >
+                  Opslaan
+                </button>
+                {settings.werkmap && (
+                  <button
+                    type="button"
+                    onClick={() => void onUpdateSettings({ werkmap: null })}
+                    className="px-4 py-2 rounded-xl text-sm border cursor-pointer whitespace-nowrap"
+                    style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text-muted)' }}
+                  >
+                    Geen werkmap
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              className="rounded-2xl p-5 border space-y-3"
+              style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
+            >
+              <div>
+                <h2 className="font-display text-lg font-bold">Programma&apos;s</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
+                  Standaard uit. Zet minimaal twee gevonden programma&apos;s aan: één werkt, één kijkt na.
+                </p>
+              </div>
+              <div className="divide-y" style={{ borderColor: 'var(--lola-border)' }}>
+                {settings.programmas.map((p) => (
+                  <label
+                    key={p.id}
+                    className="py-3 flex items-center justify-between gap-4 flex-wrap cursor-pointer"
+                    style={{ borderColor: 'var(--lola-border)' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm">{p.naam}</div>
+                      <div className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                        {p.commando} {p.model ? `-m ${p.model}` : ''} ·{' '}
+                        <span style={{ color: p.gevonden ? '#22C55E' : '#F97316' }}>
+                          {p.gevonden ? 'Gevonden' : 'Niet gevonden'}
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={p.aan}
+                      onChange={(e) => void zetProgramma(p.id, { aan: e.target.checked })}
+                      className="w-4 h-4 accent-[var(--lola-accent)]"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div
+              className="rounded-2xl p-5 border space-y-3"
+              style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
+            >
+              <div>
+                <h2 className="font-display text-lg font-bold">Taken</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
+                  Zeg bijvoorbeeld: &quot;laat iemand de tests nakijken&quot;.
+                </p>
+              </div>
+              {taken.length === 0 ? (
+                <p className="text-sm" style={{ color: 'var(--lola-text-muted)' }}>
+                  Nog geen taken.
+                </p>
+              ) : (
+                <div className="divide-y" style={{ borderColor: 'var(--lola-border)' }}>
+                  {taken.map((t) => (
+                    <div key={t.id} className="py-3 flex items-start justify-between gap-3 text-sm" style={{ borderColor: 'var(--lola-border)' }}>
+                      <div className="min-w-0">
+                        <div className="font-medium break-words">{t.opdracht}</div>
+                        <div className="text-xs mt-1 font-mono-tabular" style={{ color: 'var(--lola-text-muted)' }}>
+                          {t.stand} · {t.uitvoerder ?? 'niemand'}
+                          {t.nakijker ? ` → ${t.nakijker}` : ''} · {t.pogingen} poging{t.pogingen === 1 ? '' : 'en'}
+                        </div>
+                        {t.bewijs && (
+                          <div className="text-xs mt-1" style={{ color: '#22C55E' }}>
+                            {t.bewijs}
+                          </div>
+                        )}
+                      </div>
+                      {(t.stand === 'klaargezet' || t.stand === 'wacht-op-ja' || t.stand === 'bezig') && (
+                        <button
+                          type="button"
+                          onClick={() => void onStopTaak(t.id)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer shrink-0"
+                          style={{ borderColor: '#EF4444', color: '#EF4444' }}
+                        >
+                          Stop
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>
