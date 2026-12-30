@@ -80,7 +80,23 @@ async function startLola(env: Record<string, string>, dataDir = fs.mkdtempSync(p
     });
     return { status: res.status, data: await res.json() };
   };
-  return { get, post, dataDir, port };
+  const put = async (p: string, body: unknown = {}) => {
+    const res = await fetch(base + p, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  const patch = async (p: string, body: unknown = {}) => {
+    const res = await fetch(base + p, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  return { get, post, put, patch, dataDir, port };
 }
 
 const smart = (c: Call) =>
@@ -235,4 +251,74 @@ test('automatisch opstarten zet op Windows één bestand klaar en haalt het weer
   assert.match(fs.readFileSync(file, 'utf8'), /start-lola\.cmd/);
   await lola.post('/api/autostart', { enabled: false });
   assert.ok(!fs.existsSync(file));
+});
+
+test('onbruikbare instellingen worden geweigerd in plaats van bewaard', async () => {
+  const lola = await startLola({});
+  const voor = await lola.get('/api/settings');
+
+  const fout = await lola.put('/api/settings', { voiceSpeed: 'snel' });
+  assert.equal(fout.status, 400);
+  assert.match(fout.data.error, /voiceSpeed/);
+
+  const geenObject = await lola.put('/api/settings', [1, 2, 3]);
+  assert.equal(geenObject.status, 400);
+
+  // Onbekende velden worden genegeerd; de rest blijft zoals het was.
+  const onbekend = await lola.put('/api/settings', { onbekendVeld: 1 });
+  assert.equal(onbekend.status, 200);
+  assert.equal(onbekend.data.settings.voiceSpeed, voor.settings.voiceSpeed);
+  const na = await lola.get('/api/settings');
+  assert.deepEqual(na.settings, voor.settings);
+});
+
+test('een AI die niet bestaat geeft 404 en een lege wijziging geeft 400', async () => {
+  const lola = await startLola({});
+  const bestaatNiet = await lola.patch('/api/providers/99999', { enabled: false });
+  assert.equal(bestaatNiet.status, 404);
+
+  const { providers } = await lola.get('/api/providers');
+  const id = providers[0].id;
+
+  const leeg = await lola.patch(`/api/providers/${id}`, {});
+  assert.equal(leeg.status, 400);
+  assert.match(leeg.data.error, /enabled/);
+
+  const teLaag = await lola.patch(`/api/providers/${id}`, { daily_limit: 5 });
+  assert.equal(teLaag.status, 400);
+
+  const goed = await lola.patch(`/api/providers/${id}`, { daily_limit: 50 });
+  assert.equal(goed.status, 200);
+  assert.equal(goed.data.providers.find((p: any) => p.id === id).daily_limit, 50);
+});
+
+test('een beslissing die geen ja of nee is, wordt geweigerd', async () => {
+  const lola = await startLola({});
+  const uit = await lola.post('/api/approvals/1/decide', { decision: 'misschien' });
+  assert.equal(uit.status, 400);
+  assert.match(uit.data.error, /approved/);
+});
+
+test('beschadigde stappen laten een goedkeuring niet crashen', async () => {
+  const lola = await startLola({});
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(lola.dataDir, 'lola.db'));
+  const ts = new Date().toISOString();
+  const taak = db
+    .prepare(
+      "INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at) VALUES ('s', 'kapot', 'simple', 'wacht', '{niet json', ?, ?)"
+    )
+    .run(ts, ts);
+  const goedkeuring = db
+    .prepare(
+      "INSERT INTO approvals (task_id, title, description, tool_name, payload_json, status, created_at) VALUES (?, 'Test', 'x', 'mail', '{}', 'pending', ?)"
+    )
+    .run(Number(taak.lastInsertRowid), ts);
+  db.close();
+
+  const uit = await lola.post(`/api/approvals/${Number(goedkeuring.lastInsertRowid)}/decide`, {
+    decision: 'approved',
+  });
+  assert.equal(uit.status, 200);
+  assert.equal(uit.data.status, 'approved');
 });

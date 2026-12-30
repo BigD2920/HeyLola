@@ -3,6 +3,7 @@ import { maakProgramma } from './programma.ts';
 import type { Programma, Uitkomst } from './programma.ts';
 import {
   getManagerInstellingen,
+  isKillSwitchActive,
   logManagerCall,
   managerCooldownTot,
   managerGebruik,
@@ -10,9 +11,9 @@ import {
   setManagerCooldownTot,
 } from './db.ts';
 
-export const KLAUDE_ARGUMENTEN = ['-p', '--output-format', 'text', '--tools', ''] as const;
+export const CLAUDE_ARGUMENTEN = ['-p', '--output-format', 'text', '--tools', ''] as const;
 export const MANAGER_TIJDSLIMIET_MS = 90_000;
-export const MANAGER_DAGMAXIMUM_STANDARD = 10;
+export const MANAGER_DAGMAXIMUM_STANDAARD = 10;
 export const MANAGER_MAXIMUM_MAX = 10_000;
 
 export interface ManagerOpties {
@@ -39,7 +40,7 @@ export interface ManagerUitkomst {
 }
 
 export function claudeProgrammaOpties(commando = 'claude') {
-  return { commando, vasteArgumenten: [...KLAUDE_ARGUMENTEN] };
+  return { commando, vasteArgumenten: [...CLAUDE_ARGUMENTEN] };
 }
 
 export function maakClaudeProgramma(commando = 'claude'): Programma {
@@ -47,7 +48,7 @@ export function maakClaudeProgramma(commando = 'claude'): Programma {
 }
 
 function normaliseerMaximum(gegeven: number | undefined): number {
-  if (typeof gegeven !== 'number' || !Number.isFinite(gegeven) || gegeven < 1) return MANAGER_DAGMAXIMUM_STANDARD;
+  if (typeof gegeven !== 'number' || !Number.isFinite(gegeven) || gegeven < 1) return MANAGER_DAGMAXIMUM_STANDAARD;
   return Math.min(MANAGER_MAXIMUM_MAX, Math.trunc(gegeven));
 }
 
@@ -120,15 +121,25 @@ export async function claudeMetVallback(
     return valTerug(reden);
   }
 
+  // De noodstop moet een lopende Claude-aanroep echt kunnen afbreken. Een kale
+  // AbortController wordt nooit afgebroken; daarom kijken we tijdens de aanroep
+  // of de noodstop aan staat en breken we dan af. Zo stopt de knop het werk ook
+  // als Claude al bezig is.
+  const stop = new AbortController();
+  const waker = setInterval(() => {
+    if (isKillSwitchActive()) stop.abort();
+  }, 250);
   let uit: Uitkomst;
   try {
     uit = await programma.vraag(input, {
       tijdslimietMs: opties.tijdslimietMs ?? MANAGER_TIJDSLIMIET_MS,
       map: os.tmpdir(),
-      stop: new AbortController().signal,
+      stop: stop.signal,
     });
   } catch (fout) {
     uit = { soort: 'fout', melding: fout instanceof Error ? fout.message : String(fout) };
+  } finally {
+    clearInterval(waker);
   }
 
   const duur = Date.now() - begin;
@@ -156,6 +167,21 @@ export async function claudeMetVallback(
     setManagerCooldownTot('claude', pause, 'limiet herkend');
     logManagerCall(stoel, 'claude', false, actie, 'limiet', duur, `limiet tot ${pause}`);
     return valTerug(`limiet tot ${pause}`);
+  }
+
+  if (uit.soort === 'gestopt') {
+    // De noodstop is geen gewone tegenslag: er mag dan ook geen andere AI
+    // inspringen. Het werk stopt en de gebruiker ziet waarom.
+    logManagerCall(stoel, 'claude', false, actie, 'gestopt', duur, 'noodstop');
+    return {
+      ok: false,
+      invaller: false,
+      duurMs: duur,
+      fout: 'De noodstop heeft Claude gestopt.',
+      gebruikt: managerGebruik('claude'),
+      maximum,
+      cooldownTot: managerCooldownTot('claude', nu()),
+    };
   }
 
   const melding = uit.soort === 'fout' ? uit.melding : `Het programma stopte met ${uit.soort}.`;

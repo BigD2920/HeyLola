@@ -602,10 +602,23 @@ export function getRecentTasks(limit = 5): TaskRecord[] {
     title: r.title,
     route_type: r.route_type,
     status: r.status,
-    steps: JSON.parse(r.steps_json) as WorkflowStep[],
+    steps: leesStappen(r.steps_json),
     created_at: r.created_at,
     updated_at: r.updated_at,
   }));
+}
+
+/**
+ * Stappen uit de database lezen. Is de tekst beschadigd, dan geven we een lege
+ * lijst terug in plaats van het hele scherm te laten crashen.
+ */
+function leesStappen(stepsJson: string): WorkflowStep[] {
+  try {
+    const gelezen = JSON.parse(stepsJson);
+    return Array.isArray(gelezen) ? (gelezen as WorkflowStep[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 let takenWinkel: Taken | null = null;
