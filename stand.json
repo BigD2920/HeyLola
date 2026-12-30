@@ -1,6 +1,6 @@
 {
- "tijd": 1798601824909,
- "pct": 86.9,
+ "tijd": 1798602425874,
+ "pct": 88.5,
  "klaar": 11,
  "totaal": 13,
  "stappen": [
@@ -84,7 +84,7 @@
   {
    "naam": "12: tabblad met je apps",
    "zin": "wordt gebouwd",
-   "p": 30,
+   "p": 50,
    "fase": 1,
    "wie": "kilo-auto"
   },
