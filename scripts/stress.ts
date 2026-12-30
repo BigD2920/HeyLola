@@ -4,7 +4,7 @@
  * en een nagemaakte AI. Uitvoer: een tabel proef | verwacht | gemeten | geslaagd.
  * Zakt een proef, dan eindigt het script met foutcode 1.
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -89,6 +89,10 @@ const leeft = async (l: Lola) => (await fetch(l.base + '/api/status').catch(() =
 
 function rssMb(pid: number | undefined): number | null {
   try {
+    if (process.platform === 'win32') {
+      const uit = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${Number(pid)}).WorkingSet64`]);
+      return Number(String(uit).trim()) ? Math.round(Number(String(uit).trim()) / 1024 / 1024) : null;
+    }
     const regel = fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/);
     return regel ? Math.round(Number(regel[1]) / 1024) : null;
   } catch { return null; }
@@ -127,7 +131,7 @@ export const proeven: Record<string, Proef> = {
     const eind = rssMb(l.kind.pid);
     await stop(l); ai.sluit();
     const groei = begin !== null && eind !== null ? eind - begin : null;
-    const geslaagd = fouten === 0 && (groei === null || groei < 100);
+    const geslaagd = fouten === 0 && groei !== null && groei < 100;
     return { verwacht: '0 fouten, geheugen groeit < 100 MB', gemeten: `${fouten} fouten, groei ${groei === null ? 'niet meetbaar op dit systeem' : groei + ' MB'}`, geslaagd };
   },
 
@@ -151,7 +155,7 @@ export const proeven: Record<string, Proef> = {
     const r = await chat(l, 'geef veel tekst').catch(() => ({ status: 0, data: null }));
     const nog = await leeft(l);
     await stop(l); ai.sluit();
-    return { verwacht: 'server blijft draaien en antwoordt', gemeten: `status ${r.status}, server ${nog ? 'draait' : 'weg'}`, geslaagd: nog && (r.status === 200 || r.status === 500) };
+    return { verwacht: 'server blijft draaien en antwoordt', gemeten: `status ${r.status}, server ${nog ? 'draait' : 'weg'}`, geslaagd: nog && r.status === 200 };
   },
 
   async 'hard gestopt midden in een vraag'() {
@@ -170,7 +174,7 @@ export const proeven: Record<string, Proef> = {
       const items = Array.isArray(lijst) ? lijst : (lijst?.messages ?? []);
       const bewaard = items.some((m: any) => m.content === 'eerst bewaard');
       const nieuw = (await chat(l2, 'na herstart')).status;
-      ok = bewaard && nieuw !== 0 && (await leeft(l2));
+      ok = bewaard && nieuw === 200 && (await leeft(l2));
       gemeten = `herstart ok, oude vraag ${bewaard ? 'bewaard' : 'kwijt'}, nieuwe vraag status ${nieuw}`;
       await stop(l2);
     } catch (e) { gemeten = 'herstart mislukt: ' + String(e).split('\n')[0]; }
@@ -202,11 +206,16 @@ export const proeven: Record<string, Proef> = {
     const vraag = (t: string) => p.vraag(t, { tijdslimietMs: 20000, map: basis, stop: new AbortController().signal });
     let goed = 0;
     for (let i = 0; i < 50; i++) { const u = await vraag(`v${i}`); if (u.soort === 'antwoord' && u.tekst === `antwoord:v${i}`) goed++; }
+    // Eerst het vorige slot laten vrijkomen; anders telt de 50e vraag nog mee.
+    await new Promise((ok) => setImmediate(ok));
+    // Bouwplan stap 1: 1 actieve vraag en hoogstens 5 in de wachtrij, dus 6 antwoorden en 4 nette weigeringen.
     const samen = await Promise.all(Array.from({ length: 10 }, (_, i) => vraag(`s${i}`)));
-    const samenGoed = samen.filter((u) => u.soort === 'antwoord').length;
-    const samenNet = samen.every((u) => u.soort === 'antwoord' || u.soort === 'fout');
+    const samenGoed = samen.filter((u, i) => u.soort === 'antwoord' && u.tekst === `antwoord:s${i}`).length;
+    const geweigerd = samen.filter((u) => u.soort === 'fout' && /wachtrij/.test(u.melding)).length;
+    const herstel = await vraag('daarna');
+    const hersteld = herstel.soort === 'antwoord' && herstel.tekst === 'antwoord:daarna';
     const over = fs.readdirSync(basis).filter((f) => f.startsWith('lola-vraag-')).length;
-    return { verwacht: '50/50 goed, 10 tegelijk zonder crash, 0 mappen over', gemeten: `${goed}/50 goed, ${samenGoed}/10 tegelijk beantwoord, ${over} mappen over`, geslaagd: goed === 50 && samenNet && samenGoed >= 5 && over === 0 };
+    return { verwacht: '50/50 goed; van 10 tegelijk 6 beantwoord en 4 geweigerd (wachtrij vol); daarna weer goed; 0 mappen over', gemeten: `${goed}/50 goed, ${samenGoed} beantwoord, ${geweigerd} geweigerd, daarna ${hersteld ? 'goed' : 'fout'}, ${over} mappen over`, geslaagd: goed === 50 && samenGoed === 6 && geweigerd === 4 && hersteld && over === 0 };
   },
 
   async 'stap 4: toestemming onder druk'() {
