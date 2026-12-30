@@ -56,4 +56,4 @@ scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts
 
 1. Toon nooit verzonnen cijfers, namen of resultaten. Bestaat iets nog niet, zet dat er dan bij.
 2. Eigen branch `ai/<naam>/<taak>`, één taak per PR, met een test erbij.
-3. De plannen en beslissingen staan in [the-council, `apps/hey-lola/`](https://github.com/BigD2920/the-council/tree/main/apps/hey-lola). De code staat hier.
+3. De plannen en beslissingen staan in [softwarefabriek, `apps/hey-lola/`](https://github.com/BigD2920/softwarefabriek/tree/main/apps/hey-lola). De code staat hier.
