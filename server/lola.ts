@@ -6,12 +6,15 @@ import {
   eindigCitrepRonde,
   getManagerSeats,
   getMemories,
+  getProviders,
+  getTaken,
   isKillSwitchActive,
 } from './db.ts';
 import type { RondeBron } from './db.ts';
 import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
 import { claudeMetVallback } from './managers.ts';
+import { bouwMeekijken, isMeekijkVraag, meekijkenZin } from '../src/meekijken.ts';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -180,6 +183,123 @@ export interface ChatExecutionResult {
   pendingApprovalId: number | null;
 }
 
+/** Antwoordt op "Wie doet wat?" en "Waar wacht je op?" zonder AI-aanroep, uit de tabel taken en de limieten. */
+function beantwoordMeekijk(sessionId: string, cleanPrompt: string): ChatExecutionResult {
+  const tsStart = nowIso();
+  const sess = db.prepare('SELECT id, title FROM sessions WHERE id = ?').get(sessionId) as
+    | { id: string; title: string }
+    | undefined;
+  if (!sess) {
+    db.prepare('INSERT INTO sessions (id, title, project, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+      sessionId,
+      cleanPrompt.slice(0, 48),
+      'Persoonlijk',
+      tsStart,
+      tsStart
+    );
+  } else if (sess.title === 'Nieuwe sessie' || sess.title === 'Welkom bij Hey Lola') {
+    db.prepare('UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?').run(
+      cleanPrompt.slice(0, 48),
+      tsStart,
+      sessionId
+    );
+  } else {
+    db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(tsStart, sessionId);
+  }
+
+  const userInsert = db
+    .prepare(
+      `INSERT INTO messages (session_id, role, content, short_content, route_type, source_model, tokens_in, tokens_out, latency_ms, thumb, created_at)
+       VALUES (?, 'user', ?, ?, NULL, NULL, ?, 0, 0, 0, ?)`
+    )
+    .run(sessionId, cleanPrompt, cleanPrompt, estimateTokens(cleanPrompt), tsStart);
+  const userMsgId = Number(userInsert.lastInsertRowid);
+
+  const overzicht = bouwMeekijken(getTaken().lijst(), getProviders(), getManagerSeats(), new Date());
+  const fullAnswer = meekijkenZin(overzicht);
+  const tsEnd = nowIso();
+
+  const steps: WorkflowStep[] = [
+    {
+      id: `step-you-${Date.now()}`,
+      column: 'Jij',
+      label: 'Vraag ontvangen',
+      who: 'Gebruiker',
+      status: 'done',
+      durationMs: 0,
+      tokens: estimateTokens(cleanPrompt),
+      inputSummary: cleanPrompt.slice(0, 140),
+      outputSummary: 'Meekijken: geen AI nodig',
+      timestamp: tsStart,
+    },
+    {
+      id: `step-router-${Date.now()}`,
+      column: 'Router',
+      label: 'Meekijken',
+      who: 'Lokaal (geen AI-aanroep)',
+      status: 'done',
+      durationMs: 0,
+      tokens: 0,
+      inputSummary: cleanPrompt.slice(0, 120),
+      outputSummary: 'Antwoord uit de tabel taken en de limieten',
+      timestamp: tsEnd,
+    },
+    {
+      id: `step-ans-${Date.now()}`,
+      column: 'Antwoord',
+      label: 'Antwoord klaar',
+      who: 'meekijken',
+      status: 'done',
+      durationMs: 0,
+      tokens: estimateTokens(fullAnswer),
+      inputSummary: 'Route: meekijken',
+      outputSummary: makeShortAnswer(fullAnswer),
+      timestamp: tsEnd,
+    },
+  ];
+  const taskTitle = cleanPrompt.length > 34 ? cleanPrompt.slice(0, 32).trim() + '…' : cleanPrompt;
+  const taskInsert = db
+    .prepare(
+      `INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at)
+       VALUES (?, ?, 'simple', 'done', ?, ?, ?)`
+    )
+    .run(sessionId, taskTitle, JSON.stringify(steps), tsStart, tsEnd);
+  const taskId = Number(taskInsert.lastInsertRowid);
+
+  const asstInsert = db
+    .prepare(
+      `INSERT INTO messages (session_id, role, content, short_content, route_type, source_model, tokens_in, tokens_out, latency_ms, thumb, approval_id, created_at)
+       VALUES (?, 'assistant', ?, ?, 'simple', 'meekijken', ?, ?, 0, 0, NULL, ?)`
+    )
+    .run(
+      sessionId,
+      fullAnswer,
+      makeShortAnswer(fullAnswer),
+      estimateTokens(cleanPrompt),
+      estimateTokens(fullAnswer),
+      tsEnd
+    );
+  const asstMsgId = Number(asstInsert.lastInsertRowid);
+  const userMessage = db.prepare('SELECT * FROM messages WHERE id = ?').get(userMsgId) as unknown as ChatMessage;
+  const assistantMessage = db.prepare('SELECT * FROM messages WHERE id = ?').get(asstMsgId) as unknown as ChatMessage;
+
+  return {
+    userMessage,
+    assistantMessage,
+    task: {
+      id: taskId,
+      session_id: sessionId,
+      title: taskTitle,
+      route_type: 'simple',
+      status: 'done',
+      steps,
+      created_at: tsStart,
+      updated_at: tsEnd,
+    },
+    pendingApprovalId: null,
+  };
+}
+
 export async function handleChatTurn(
   sessionId: string,
   prompt: string,
@@ -189,13 +309,16 @@ export async function handleChatTurn(
     throw new Error('NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.');
   }
 
-  if (usableProviders().length === 0) throw new Error(noAiMessage());
-
-  const tsStart = nowIso();
   const cleanPrompt = prompt.trim();
   if (!cleanPrompt) {
     throw new Error('Typ of spreek eerst een vraag in.');
   }
+
+  if (isMeekijkVraag(cleanPrompt)) return beantwoordMeekijk(sessionId, cleanPrompt);
+
+  if (usableProviders().length === 0) throw new Error(noAiMessage());
+
+  const tsStart = nowIso();
 
   // Ensure session exists & update title if first user message
   const sess = db.prepare('SELECT id, title FROM sessions WHERE id = ?').get(sessionId) as

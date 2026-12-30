@@ -19,6 +19,7 @@ import {
   getRecentTasks,
   getSessions,
   getSettings,
+  getTaken,
   isKillSwitchActive,
   saveSettings,
   setKillSwitch,
@@ -114,6 +115,10 @@ async function startServer() {
 
   app.get('/api/activity', (_req, res) => {
     res.json({ tasks: getRecentTasks(5) });
+  });
+
+  app.get('/api/taken', (_req, res) => {
+    res.json({ taken: getTaken().lijst() });
   });
 
   app.get('/api/citrep', (_req, res) => {

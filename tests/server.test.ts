@@ -213,6 +213,15 @@ test('een oude database verliest de verzonnen cijfers, maar niet je gesprekken',
   assert.ok(fs.readdirSync(first.dataDir).some((f) => f.startsWith('lola-voor-opschoning-')));
 });
 
+test('meekijken: de takenlijst komt uit de echte tabel taken', async () => {
+  const lola = await startLola({});
+  assert.deepEqual(await lola.get('/api/taken'), { taken: [] });
+  const chat = await lola.post('/api/chat', { prompt: 'Wie doet wat?' });
+  assert.equal(chat.status, 200);
+  assert.equal(chat.data.assistantMessage.source_model, 'meekijken');
+  assert.match(chat.data.assistantMessage.content, /geen AI aan het werk/);
+});
+
 test('automatisch opstarten zet op Windows één bestand klaar en haalt het weer weg', async () => {
   const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-appdata-'));
   const lola = await startLola({ APPDATA: appData });
