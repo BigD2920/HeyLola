@@ -37,7 +37,8 @@ jobs:
         run: |
           $stage = "build\installer-staging"
           New-Item -ItemType Directory -Force -Path "$stage\app" | Out-Null
-          Copy-Item -Force "$(Get-Command node).Source" "$stage\node.exe"
+          $nodePad = (Get-Command node).Source
+          Copy-Item -Force $nodePad "$stage\node.exe"
           Copy-Item -Force build\server.cjs "$stage\app\server.cjs"
           Copy-Item -Force .env.example "$stage\app\.env.example"
           Copy-Item -Force scripts\launcher.cjs "$stage\app\launcher.cjs"
