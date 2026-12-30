@@ -28,6 +28,7 @@ import {
 import { startAchtergrondRondes } from './server/rondes.ts';
 import { handleChatTurn, meekijkenGegevens, runCitrepEvaluationRound, taakKoppeling } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
+import { appsKoppeling } from './server/apps.ts';
 import type { LolaSettings, RouteType } from './src/types.ts';
 
 const isGetal = (w: unknown): w is number => typeof w === 'number' && Number.isFinite(w);
@@ -247,6 +248,55 @@ async function startServer() {
     res.json(meekijkenGegevens());
   });
 
+  app.get('/api/apps', (_req, res) => {
+    res.json({ apps: appsKoppeling.lijst() });
+  });
+
+  app.post('/api/apps', (req, res) => {
+    try {
+      if (isKillSwitchActive()) {
+        return res.status(500).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+      }
+      const invoer = req.body?.app && typeof req.body.app === 'object' ? req.body.app : req.body;
+      const besluit = appsKoppeling.vraagToevoegen(invoer ?? {});
+      if (besluit.soort === 'ongeldig' || besluit.soort === 'nooit' || besluit.soort === 'onbekend') {
+        return res.status(400).json({ error: besluit.bericht, ...besluit });
+      }
+      res.status(201).json(besluit);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'App kon niet worden aangevraagd.' });
+    }
+  });
+
+  app.patch('/api/apps/:id', (req, res) => {
+    try {
+      if (isKillSwitchActive()) {
+        return res.status(500).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+      }
+      const invoer = req.body?.app && typeof req.body.app === 'object' ? req.body.app : req.body;
+      const besluit = appsKoppeling.vraagWijziging(req.params.id, invoer ?? {});
+      if (besluit.soort === 'onbekend') return res.status(404).json({ error: besluit.bericht, ...besluit });
+      if (besluit.soort === 'ongeldig' || besluit.soort === 'nooit') {
+        return res.status(400).json({ error: besluit.bericht, ...besluit });
+      }
+      res.status(201).json(besluit);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Wijziging kon niet worden aangevraagd.' });
+    }
+  });
+
+  app.post('/api/apps/:id/start', (req, res) => {
+    if (isKillSwitchActive()) {
+      return res.status(500).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+    }
+    const uitkomst = appsKoppeling.start(req.params.id, 'klik');
+    if (!uitkomst.ok) {
+      const status = uitkomst.reden === 'onbekend' ? 404 : 400;
+      return res.status(status).json(uitkomst);
+    }
+    res.json(uitkomst);
+  });
+
   app.post('/api/taken', async (req, res) => {
     try {
       if (isKillSwitchActive()) {
@@ -333,6 +383,19 @@ async function startServer() {
         approvals: getApprovals(),
         taak: taakBesluit.taak,
         bericht: taakBesluit.bericht,
+      });
+    }
+    const appBesluit = appsKoppeling.goedkeur(id, decision);
+    if (appBesluit.behandeld) {
+      if (!appBesluit.ok) {
+        return res.status(400).json({ error: appBesluit.reden || 'Goedkeuring geweigerd.', approvals: getApprovals() });
+      }
+      return res.json({
+        ok: true,
+        status: decision,
+        approvals: getApprovals(),
+        app: appBesluit.app,
+        bericht: appBesluit.bericht,
       });
     }
     const appr = db.prepare('SELECT * FROM approvals WHERE id = ?').get(id) as
