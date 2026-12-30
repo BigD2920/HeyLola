@@ -7,7 +7,17 @@ import { type Programma } from './programma.ts';
 import { echtPadBinnenWerkmap, padBinnenWerkmap } from './toestemming.ts';
 import { nakijk, type TestResultaat, type Wijziging } from './nakijken.ts';
 
-const TSX_IMPORT = import.meta.resolve('tsx');
+/**
+ * Pas opzoeken als er echt getest wordt: in de gebundelde versie van de installer
+ * bestaat import.meta.resolve niet en zit tsx niet mee. Dan strippt Node zelf de types.
+ */
+function typescriptVlaggen(): string[] {
+  try {
+    return ['--import', import.meta.resolve('tsx')];
+  } catch {
+    return ['--experimental-strip-types'];
+  }
+}
 
 const MAX_HERKANSINGEN = 2;
 const OPDRACHT_BESTAND = 'opdracht.txt';
@@ -75,7 +85,7 @@ export function draaiTestenInMap(map: string): Promise<TestResultaat[]> {
     const omgeving = { ...process.env };
     delete omgeving.NODE_OPTIONS;
     delete omgeving.NODE_TEST_CONTEXT;
-    const uitvoer = execFileSync(process.execPath, ['--import', TSX_IMPORT, '--test', '--test-reporter=tap', ...bestanden], {
+    const uitvoer = execFileSync(process.execPath, [...typescriptVlaggen(), '--test', '--test-reporter=tap', ...bestanden], {
       cwd: mapEcht,
       env: omgeving,
       stdio: 'pipe',
