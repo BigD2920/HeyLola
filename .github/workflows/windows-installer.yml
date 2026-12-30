@@ -72,7 +72,7 @@ jobs:
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep 2
             try {
-              $s = Invoke-RestMethod http://localhost:3000/api/status -TimeoutSec 2
+              $s = Invoke-RestMethod http://127.0.0.1:3000/api/status -TimeoutSec 2
               if ($null -ne $s.killSwitch) { $ok = $true; break }
             } catch {}
           }
