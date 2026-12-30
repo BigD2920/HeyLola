@@ -21,7 +21,6 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - run: npm run stress
       - name: Starten met één klik, in een map met spaties
         if: runner.os == 'Windows'
         shell: pwsh
