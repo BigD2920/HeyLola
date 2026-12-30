@@ -1,7 +1,7 @@
 {
- "tijd": 1798601223690,
- "pct": 83.5,
- "klaar": 10,
+ "tijd": 1798601824909,
+ "pct": 86.9,
+ "klaar": 11,
  "totaal": 13,
  "stappen": [
   {
@@ -76,17 +76,17 @@
   },
   {
    "naam": "7: meekijken",
-   "zin": "wordt nagekeken",
-   "p": 85,
-   "fase": 3,
-   "wie": "kilo-open"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "12: tabblad met je apps",
-   "zin": "nog niet begonnen",
-   "p": 0,
-   "fase": 0,
-   "wie": ""
+   "zin": "wordt gebouwd",
+   "p": 30,
+   "fase": 1,
+   "wie": "kilo-auto"
   },
   {
    "naam": "9: stresstest",
