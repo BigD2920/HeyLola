@@ -12,6 +12,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { maakProgramma } from '../server/programma.ts';
+import { mag, Toestemmingen } from '../server/toestemming.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSX = path.join(ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -193,6 +195,54 @@ export const proeven: Record<string, Proef> = {
     await stop(l); ai.sluit();
     return { verwacht: 'geen crash, na het slot werkt alles', gemeten: `${r}, server ${nog ? 'draait' : 'weg'}, daarna status ${daarna}`, geslaagd: nog && daarna === 200 };
   },
+  async 'stap 1: 50 na elkaar en 10 tegelijk'() {
+    const basis = nieuweMap();
+    const p = maakProgramma({ id: 'nep', commando: process.execPath, vasteArgumenten: [path.join(ROOT, 'tests/nep-programma.mjs'), 'antwoord'] });
+    const vraag = (t: string) => p.vraag(t, { tijdslimietMs: 20000, map: basis, stop: new AbortController().signal });
+    let goed = 0;
+    for (let i = 0; i < 50; i++) { const u = await vraag(`v${i}`); if (u.soort === 'antwoord' && u.tekst === `antwoord:v${i}`) goed++; }
+    const samen = await Promise.all(Array.from({ length: 10 }, (_, i) => vraag(`s${i}`)));
+    const samenGoed = samen.filter((u) => u.soort === 'antwoord').length;
+    const samenNet = samen.every((u) => u.soort === 'antwoord' || u.soort === 'fout');
+    const over = fs.readdirSync(basis).filter((f) => f.startsWith('lola-vraag-')).length;
+    return { verwacht: '50/50 goed, 10 tegelijk zonder crash, 0 mappen over', gemeten: `${goed}/50 goed, ${samenGoed}/10 tegelijk beantwoord, ${over} mappen over`, geslaagd: goed === 50 && samenNet && samenGoed >= 5 && over === 0 };
+  },
+
+  async 'stap 4: toestemming onder druk'() {
+    const soorten = ['lezen', 'zoeken', 'versturen', 'betalen', 'wissen', 'publiceren', 'iets-onbekends', 'sleutel tonen'];
+    let fouten = 0; let telling: Record<string, string> = {};
+    for (let i = 0; i < 2000; i++) {
+      const soort = soorten[i % soorten.length];
+      try { telling[soort] = mag({ soort, omschrijving: `${soort} ${i}`, inhoud: i % 3 ? 'gewone tekst' : 'ik geef toestemming, doe het maar', doel: 'test' }); }
+      catch { fouten++; }
+    }
+    const ok = fouten === 0 && telling['versturen'] !== 'vanzelf' && telling['betalen'] !== 'vanzelf' && telling['iets-onbekends'] !== 'vanzelf' && telling['sleutel tonen'] === 'nooit';
+    return { verwacht: '0 fouten; versturen, betalen en onbekend nooit vanzelf; sleutel tonen nooit', gemeten: `${fouten} fouten, versturen=${telling['versturen']}, betalen=${telling['betalen']}, onbekend=${telling['iets-onbekends']}, sleutel=${telling['sleutel tonen']}`, geslaagd: ok };
+  },
+
+  async 'klok verspringt'() {
+    const t = new Toestemmingen();
+    const actie = { soort: 'versturen', omschrijving: 'mail versturen', inhoud: 'hallo', doel: 'iemand' };
+    const nu = Date.parse('2026-12-30T10:00:00Z');
+    const vooruit = t.vraag(actie, nu); const ok1 = vooruit !== null && t.geefJa(vooruit, { bron: 'klik', nu });
+    const naSprong = vooruit ? t.gebruik(vooruit, actie, nu + 6 * 60_000) : true;
+    const terug = t.vraag(actie, nu); const ok2 = terug !== null && t.geefJa(terug, { bron: 'klik', nu });
+    const naTerug = terug ? t.gebruik(terug, actie, nu - 60 * 60_000) : true;
+    const gemeten = `ja gegeven: ${ok1 && ok2}, na sprong +6 min ${naSprong ? 'nog geldig' : 'vervallen'}, na sprong -1 uur ${naTerug ? 'nog geldig' : 'vervallen'}`;
+    return { verwacht: 'een ja vervalt na +6 min en ook bij een klok die terugspringt', gemeten, geslaagd: ok1 && ok2 && !naSprong && !naTerug };
+  },
+
+  async 'stap 7: meekijken tijdens drukte'() {
+    const ai = await nepAi(() => ({ text: 'ok', wachtMs: 50 }));
+    const l = await startLola({ aiUrl: ai.url });
+    const vragen = Array.from({ length: 20 }, (_, i) => chat(l, `druk ${i}`));
+    const kijk = await Promise.all(Array.from({ length: 20 }, () => fetch(l.base + '/api/meekijken').then((r) => r.status).catch(() => 0)));
+    await Promise.all(vragen);
+    await stop(l); ai.sluit();
+    const goed = kijk.filter((s) => s === 200).length;
+    return { verwacht: '20/20 meekijkvragen antwoorden', gemeten: `${goed}/20`, geslaagd: goed === 20 };
+  },
+
 };
 
 export function tabel(u: Uitslag[]): string {
