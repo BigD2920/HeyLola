@@ -28,7 +28,100 @@ import {
 import { startAchtergrondRondes } from './server/rondes.ts';
 import { handleChatTurn, runCitrepEvaluationRound } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
-import type { RouteType } from './src/types.ts';
+import type { LolaSettings, RouteType } from './src/types.ts';
+
+const isGetal = (w: unknown): w is number => typeof w === 'number' && Number.isFinite(w);
+
+/**
+ * Keurt de instellingen uit een verzoek voordat ze de database in gaan. Onbekende
+ * velden worden genegeerd; een veld met de verkeerde vorm geeft een duidelijke
+ * fout, zodat er nooit iets onbruikbaars bewaard wordt.
+ */
+function keurInstellingen(
+  body: unknown
+): { ok: true; waarde: Partial<LolaSettings> } | { ok: false; fout: string } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return { ok: false, fout: 'Stuur een object met instellingen.' };
+  }
+  const bron = body as Record<string, unknown>;
+  const uit: Record<string, unknown> = {};
+  const fout = (veld: string, eis: string) => ({ ok: false as const, fout: `Instelling "${veld}" ${eis}.` });
+
+  if ('theme' in bron) {
+    if (typeof bron.theme !== 'string' || !bron.theme.trim()) return fout('theme', 'moet een naam zijn');
+    uit.theme = bron.theme.trim();
+  }
+  for (const veld of ['reducedMotion', 'showMascot', 'wakeWordEnabled', 'ttsEnabled', 'citrepBackground'] as const) {
+    if (veld in bron) {
+      if (typeof bron[veld] !== 'boolean') return fout(veld, 'moet aan of uit zijn');
+      uit[veld] = bron[veld];
+    }
+  }
+  if ('voiceSpeed' in bron) {
+    if (!isGetal(bron.voiceSpeed) || bron.voiceSpeed < 0.5 || bron.voiceSpeed > 2) {
+      return fout('voiceSpeed', 'moet een getal tussen 0,5 en 2 zijn');
+    }
+    uit.voiceSpeed = bron.voiceSpeed;
+  }
+  if ('voiceId' in bron) {
+    if (bron.voiceId !== null && typeof bron.voiceId !== 'string') return fout('voiceId', 'moet een naam of leeg zijn');
+    uit.voiceId = bron.voiceId;
+  }
+  if ('pauseMs' in bron) {
+    if (!isGetal(bron.pauseMs) || bron.pauseMs < 0 || bron.pauseMs > 10_000) {
+      return fout('pauseMs', 'moet een getal tussen 0 en 10.000 zijn');
+    }
+    uit.pauseMs = Math.round(bron.pauseMs);
+  }
+  if ('language' in bron) {
+    if (typeof bron.language !== 'string' || !bron.language.trim()) return fout('language', 'moet een taalnaam zijn');
+    uit.language = bron.language.trim();
+  }
+  if ('activeProject' in bron) {
+    if (typeof bron.activeProject !== 'string' || !bron.activeProject.trim()) {
+      return fout('activeProject', 'moet een projectnaam zijn');
+    }
+    uit.activeProject = bron.activeProject.trim();
+  }
+  if ('projects' in bron) {
+    const lijst = bron.projects;
+    if (!Array.isArray(lijst) || lijst.length > 50 || lijst.some((p) => typeof p !== 'string' || !p.trim())) {
+      return fout('projects', 'moet een lijst met projectnamen zijn');
+    }
+    uit.projects = lijst.map((p) => String(p).trim());
+  }
+  if ('skills' in bron) {
+    const lijst = bron.skills;
+    const goed =
+      Array.isArray(lijst) &&
+      lijst.length <= 50 &&
+      lijst.every(
+        (s) =>
+          typeof s === 'object' &&
+          s !== null &&
+          typeof (s as Record<string, unknown>).id === 'string' &&
+          typeof (s as Record<string, unknown>).name === 'string' &&
+          typeof (s as Record<string, unknown>).description === 'string' &&
+          typeof (s as Record<string, unknown>).enabled === 'boolean'
+      );
+    if (!goed) return fout('skills', 'moet een lijst met skills zijn');
+    uit.skills = lijst;
+  }
+  if ('managerInstelling' in bron) {
+    const m = bron.managerInstelling;
+    if (typeof m !== 'object' || m === null) return fout('managerInstelling', 'moet een object zijn');
+    const { enabled, dagMaximum } = m as Record<string, unknown>;
+    if ('enabled' in (m as object) && typeof enabled !== 'boolean') {
+      return fout('managerInstelling.enabled', 'moet aan of uit zijn');
+    }
+    if ('dagMaximum' in (m as object) && (!isGetal(dagMaximum) || dagMaximum < 1)) {
+      return fout('managerInstelling.dagMaximum', 'moet een getal van 1 of hoger zijn');
+    }
+    uit.managerInstelling = { enabled, dagMaximum };
+  }
+
+  return { ok: true, waarde: uit as Partial<LolaSettings> };
+}
 
 async function startServer() {
   const app = express();
@@ -145,6 +238,10 @@ async function startServer() {
   };
 
   app.post('/api/citrep/run-round', async (_req, res) => {
+    // Twee klikken mogen geen twee rondes starten: de tweede krijgt nee.
+    if (lopendeRondes > 0) {
+      return res.status(409).json({ error: 'Er loopt al een ronde. Wacht tot die klaar is.' });
+    }
     try {
       const round = await voerRondeUit('handmatig');
       res.json({ ok: true, round, citrep: getCitrepData() });
@@ -160,7 +257,11 @@ async function startServer() {
 
   app.post('/api/approvals/:id/decide', (req, res) => {
     const id = Number(req.params.id);
-    const decision = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+    const gekozen = req.body?.decision;
+    if (gekozen !== 'approved' && gekozen !== 'rejected') {
+      return res.status(400).json({ error: 'Kies "approved" of "rejected".' });
+    }
+    const decision: 'approved' | 'rejected' = gekozen;
     const appr = db.prepare('SELECT * FROM approvals WHERE id = ?').get(id) as
       | { id: number; task_id: number | null; title: string; tool_name: string }
       | undefined;
@@ -176,22 +277,28 @@ async function startServer() {
         | { steps_json: string }
         | undefined;
       if (taskRow) {
-        const steps = JSON.parse(taskRow.steps_json) as Array<Record<string, unknown>>;
-        const updatedSteps = steps.map((s) =>
-          s.status === 'approval'
-            ? {
-                ...s,
-                status: decision === 'approved' ? 'done' : 'error',
-                label: decision === 'approved' ? 'Goedgekeurd door jou' : 'Geweigerd door jou',
-              }
-            : s
-        );
-        db.prepare('UPDATE tasks SET status = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(
-          decision === 'approved' ? 'done' : 'error',
-          JSON.stringify(updatedSteps),
-          ts,
-          appr.task_id
-        );
+        // Beschadigde stappen mogen de beslissing niet laten crashen: de goedkeuring
+        // is dan wel geteld, maar er valt geen stap meer bij te werken.
+        try {
+          const steps = JSON.parse(taskRow.steps_json) as Array<Record<string, unknown>>;
+          const updatedSteps = steps.map((s) =>
+            s.status === 'approval'
+              ? {
+                  ...s,
+                  status: decision === 'approved' ? 'done' : 'error',
+                  label: decision === 'approved' ? 'Goedgekeurd door jou' : 'Geweigerd door jou',
+                }
+              : s
+          );
+          db.prepare('UPDATE tasks SET status = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(
+            decision === 'approved' ? 'done' : 'error',
+            JSON.stringify(updatedSteps),
+            ts,
+            appr.task_id
+          );
+        } catch {
+          console.warn(`Taak ${appr.task_id}: de stappen waren niet leesbaar; alleen de beslissing is bewaard.`);
+        }
       }
     }
 
@@ -266,19 +373,37 @@ async function startServer() {
 
   app.patch('/api/providers/:id', (req, res) => {
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Ongeldig AI-id.' });
+    }
+    const bestaat = db.prepare('SELECT id FROM usage WHERE id = ?').get(id);
+    if (!bestaat) {
+      return res.status(404).json({ error: 'Deze AI staat niet in de pool.' });
+    }
+
+    let gewijzigd = false;
     if (typeof req.body?.enabled === 'boolean') {
       db.prepare('UPDATE usage SET enabled = ?, updated_at = ? WHERE id = ?').run(
         req.body.enabled ? 1 : 0,
         new Date().toISOString(),
         id
       );
+      gewijzigd = true;
     }
-    if (typeof req.body?.daily_limit === 'number' && req.body.daily_limit >= 10) {
+    if (req.body?.daily_limit !== undefined) {
+      const limiet = req.body.daily_limit;
+      if (typeof limiet !== 'number' || !Number.isFinite(limiet) || limiet < 10) {
+        return res.status(400).json({ error: 'De daglimiet moet een getal van 10 of hoger zijn.' });
+      }
       db.prepare('UPDATE usage SET daily_limit = ?, updated_at = ? WHERE id = ?').run(
-        Math.round(req.body.daily_limit),
+        Math.round(limiet),
         new Date().toISOString(),
         id
       );
+      gewijzigd = true;
+    }
+    if (!gewijzigd) {
+      return res.status(400).json({ error: 'Geen wijziging opgegeven. Stuur "enabled" of "daily_limit".' });
     }
     res.json({ providers: getProviders() });
   });
@@ -288,8 +413,9 @@ async function startServer() {
   });
 
   app.put('/api/settings', (req, res) => {
-    const updated = saveSettings(req.body || {});
-    res.json({ settings: updated });
+    const gekeurd = keurInstellingen(req.body);
+    if (!gekeurd.ok) return res.status(400).json({ error: gekeurd.fout });
+    res.json({ settings: saveSettings(gekeurd.waarde) });
   });
 
   app.post('/api/autostart', (req, res) => {
