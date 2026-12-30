@@ -294,7 +294,7 @@ async function doe(taakId, taak, lid) {
   try {
     const s = bestaand ?? (await start(lid, taakId, taak.naam, vraag, "ploeg/samen"));
     if (!s) { staat.pauze[lid.id] = Date.now() + 45 * 60_000; t.pogingen--; t.stand = "klaargezet"; return; }
-    if (!bestaand || lid.agent === "extern") maker(taakId, lid.id); if (!bestaand) git(repo, "push", "-q", "origin", `ploeg/samen:refs/heads/ploeg/bezig/${taakId}`); /* claim, zodat andere AI's deze stap overslaan */ t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
+    const wasMaker = (t.makers ?? []).includes(lid.id); if (!bestaand || lid.agent === "extern") maker(taakId, lid.id); if (!bestaand) git(repo, "push", "-q", "origin", `ploeg/samen:refs/heads/ploeg/bezig/${taakId}`); /* claim, zodat andere AI's deze stap overslaan */ t.sessie = s; const map = `${wortel}\\${s}`; koppel(map); bewaar();
     let gelijk = "", nagekeken = 0;
     for (let ronde = 0; ; ronde++) {
       let w = await wacht(s);
@@ -303,7 +303,7 @@ async function doe(taakId, taak, lid) {
         rust(lid, 10); t.pogingen--; t.hervat = s; t.stand = "klaargezet"; t.fout = "limiet op, het werk blijft bewaard en een andere AI neemt over"; return;
       }
       const { fout, bestanden, leeg } = await controleer(map, taak), druk = /temporarily rate-limited/.test(w.uit);
-      if (leeg) { log(`${lid.id} maakte niets voor ${taakId}: ${w.uit.slice(-200)}`); punt(lid.id, -1); staat.pauze[lid.id] = Math.max(staat.pauze[lid.id] ?? 0, Date.now() + (druk ? 15 : 45) * 60_000); t.pogingen -= 0.5; t.stand = "klaargezet"; t.fout = "niets gemaakt, waarschijnlijk op zijn limiet"; await sluit(s); return; }
+      if (leeg) { if (!bestaand && !wasMaker) t.makers = (t.makers ?? []).filter((x) => x !== lid.id); log(`${lid.id} maakte niets voor ${taakId}: ${w.uit.slice(-200)}`); punt(lid.id, -1); staat.pauze[lid.id] = Math.max(staat.pauze[lid.id] ?? 0, Date.now() + (druk ? 15 : 45) * 60_000); t.pogingen -= 0.5; t.stand = "klaargezet"; t.fout = "niets gemaakt, waarschijnlijk op zijn limiet"; await sluit(s); return; }
       if (!fout.length) {
         t.stand = "nakijken"; bewaar();
         bezig.delete(lid.id); // wie op een oordeel wacht, mag intussen iets anders doen
