@@ -1,5 +1,5 @@
 {
- "tijd": 1798591024937,
+ "tijd": 1798592826793,
  "pct": 75.8,
  "klaar": 9,
  "totaal": 13,
@@ -72,7 +72,7 @@
    "zin": "wordt gebouwd",
    "p": 85,
    "fase": 1,
-   "wie": "claude-code"
+   "wie": "gemini"
   },
   {
    "naam": "7: meekijken",
