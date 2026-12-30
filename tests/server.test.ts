@@ -80,7 +80,15 @@ async function startLola(env: Record<string, string>, dataDir = fs.mkdtempSync(p
     });
     return { status: res.status, data: await res.json() };
   };
-  return { get, post, dataDir, port };
+  const put = async (p: string, body: unknown = {}) => {
+    const res = await fetch(base + p, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() };
+  };
+  return { get, post, put, dataDir, port };
 }
 
 const smart = (c: Call) =>
@@ -101,7 +109,10 @@ test('een nieuwe start toont geen verzonnen scores of verbruik', async () => {
   assert.ok(citrep.candidates.every((c: any) => c.totalScore === null && c.judgementCount === 0));
   const { providers, managers } = await lola.get('/api/providers');
   assert.ok(providers.every((p: any) => p.requests_today === 0 && p.status === 'geen sleutel'));
-  assert.ok(managers.every((m: any) => m.isInvaller));
+  // Zonder één AI is er geen invaller: de stoelen zijn leeg en heten "niemand".
+  // "Invaller actief" zou liegen, want er is niemand die het werk doet.
+  assert.ok(managers.every((m: any) => m.activeName === 'niemand' && !m.isInvaller));
+  assert.ok(managers.every((m: any) => /nog geen AI gekoppeld/.test(m.invallerReason ?? '')));
 
   const chat = await lola.post('/api/chat', { prompt: 'Hoi' });
   assert.equal(chat.status, 500);
@@ -213,6 +224,16 @@ test('een oude database verliest de verzonnen cijfers, maar niet je gesprekken',
   assert.ok(fs.readdirSync(first.dataDir).some((f) => f.startsWith('lola-voor-opschoning-')));
 });
 
+test('meekijken: de takenlijst komt uit de echte tabel taken', async () => {
+  const lola = await startLola({});
+  assert.deepEqual(await lola.get('/api/taken'), { taken: [] });
+  const chat = await lola.post('/api/chat', { prompt: 'Wie doet wat?' });
+  assert.equal(chat.status, 200);
+  assert.equal(chat.data.assistantMessage.source_model, 'Lola');
+  assert.match(chat.data.assistantMessage.content, /Er wacht niets op jouw ja/);
+  assert.match(chat.data.assistantMessage.content, /geen taak in de tabel/);
+});
+
 test('automatisch opstarten zet op Windows één bestand klaar en haalt het weer weg', async () => {
   const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-appdata-'));
   const lola = await startLola({ APPDATA: appData });
@@ -226,4 +247,19 @@ test('automatisch opstarten zet op Windows één bestand klaar en haalt het weer
   assert.match(fs.readFileSync(file, 'utf8'), /start-lola\.cmd/);
   await lola.post('/api/autostart', { enabled: false });
   assert.ok(!fs.existsSync(file));
+});
+
+test('skills staan ook op de server uit zolang ze niet gebouwd zijn', async () => {
+  const lola = await startLola({});
+  const status = await lola.get('/api/status');
+  assert.ok(status.settings.skills.length > 0);
+  assert.ok(status.settings.skills.every((s: any) => s.enabled === false));
+
+  // Ook als iemand ze via de API "aan" zet, blijft de server eerlijk.
+  const gezet = await lola.put('/api/settings', {
+    skills: [{ id: 'samenvatten', name: 'Kort samenvatten', description: 'x', enabled: true }],
+  });
+  assert.ok(gezet.data.settings.skills.every((s: any) => s.enabled === false));
+  const opnieuw = await lola.get('/api/status');
+  assert.ok(opnieuw.settings.skills.every((s: any) => s.enabled === false));
 });

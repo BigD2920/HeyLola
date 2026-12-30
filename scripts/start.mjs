@@ -4,6 +4,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
+  console.error(`Hey Lola heeft Node.js 22.13 of nieuwer nodig. Jij hebt ${process.versions.node}.`);
+  console.error('Download de nieuwste versie op https://nodejs.org en start Hey Lola opnieuw.');
+  process.exit(1);
+}
+
 const root = path.resolve(import.meta.dirname, '..');
 process.chdir(root);
 if (!fs.existsSync('.env')) fs.copyFileSync('.env.example', '.env');
