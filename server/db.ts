@@ -468,31 +468,32 @@ export function saveManagerInstellingen(partial: Partial<ManagerInstelling>): Ma
   return volgende;
 }
 
-export function managerGebruik(manager: string): number {
+export function managerGebruik(manager: string, nu: Date = new Date()): number {
   const rij = db
     .prepare('SELECT aantal FROM manager_verbruik WHERE manager = ? AND datum = ?')
-    .get(manager, new Date().toISOString().slice(0, 10)) as { aantal: number } | undefined;
+    .get(manager, nu.toISOString().slice(0, 10)) as { aantal: number } | undefined;
   return Number(rij?.aantal ?? 0);
 }
 
-export function managerCooldownTot(manager: string): string | null {
+export function managerCooldownTot(manager: string, nu: Date = new Date()): string | null {
   const rij = db
     .prepare('SELECT tot FROM manager_cooldown WHERE manager = ? AND tot > ?')
-    .get(manager, new Date().toISOString()) as { tot: string } | undefined;
+    .get(manager, nu.toISOString()) as { tot: string } | undefined;
   return rij?.tot ?? null;
 }
 
-export function setManagerCooldownTot(manager: string, tot: string, reden: string): void {
+export function setManagerCooldownTot(manager: string, tot: string, reden: string, nu: Date = new Date()): void {
   db.prepare(
     'INSERT OR REPLACE INTO manager_cooldown (manager, tot, reden, updated_at) VALUES (?, ?, ?, ?)'
-  ).run(manager, tot, reden, new Date().toISOString());
+  ).run(manager, tot, reden, nu.toISOString());
 }
 
 export function reserveManager(
   manager: string,
   maximum: number,
+  moment: Date = new Date(),
 ): { ok: boolean; gebruikt: number; maximum: number; cooldownTot: string | null } {
-  const nu = new Date().toISOString();
+  const nu = moment.toISOString();
   const vandaag = nu.slice(0, 10);
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -501,7 +502,7 @@ export function reserveManager(
       .get(manager, nu) as { tot: string } | undefined;
     if (cooldown) {
       db.exec('COMMIT');
-      return { ok: false, gebruikt: managerGebruik(manager), maximum, cooldownTot: cooldown.tot };
+      return { ok: false, gebruikt: managerGebruik(manager, moment), maximum, cooldownTot: cooldown.tot };
     }
 
     const bestaand = db
@@ -540,10 +541,11 @@ export function logManagerCall(
   status: string,
   latencyMs: number,
   errorMsg: string | null,
+  nu: Date = new Date(),
 ): void {
   db.prepare(
     'INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(seat, manager, isInvaller ? 1 : 0, actionType, status, latencyMs, errorMsg, new Date().toISOString());
+  ).run(seat, manager, isInvaller ? 1 : 0, actionType, status, latencyMs, errorMsg, nu.toISOString());
 }
 
 export function getSessions(search?: string): SessionSummary[] {
@@ -940,8 +942,9 @@ export function getCitrepData(): CitrepResponse {
 export function getManagerSeats(): ManagerSeatStatus[] {
   const instelling = getManagerInstellingen().claude;
   const maximum = normaliseerMaximum(instelling.dagMaximum);
-  const gebruik = managerGebruik('claude');
-  const cooldown = managerCooldownTot('claude');
+  const nu = new Date();
+  const gebruik = managerGebruik('claude', nu);
+  const cooldown = managerCooldownTot('claude', nu);
   const toegestaan = instelling.enabled && !cooldown && gebruik < maximum;
 
   const free = getCitrepData().candidates.filter((c) => c.status === 'beschikbaar');

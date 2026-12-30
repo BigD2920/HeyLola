@@ -336,12 +336,17 @@ async function startServer() {
     meld: (tekst) => console.log(tekst),
   });
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
   });
 
-  process.once('SIGINT', stopAchtergrond);
-  process.once('SIGTERM', stopAchtergrond);
+  const sluitAf = () => {
+    stopAchtergrond();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+  process.once('SIGINT', sluitAf);
+  process.once('SIGTERM', sluitAf);
 }
 
 startServer();

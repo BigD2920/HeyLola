@@ -62,14 +62,14 @@ export async function claudeMetVallback(
   const begin = Date.now();
   const instellingen = getManagerInstellingen();
   const maximum = normaliseerMaximum(instellingen.claude.dagMaximum);
-  const cooldown = managerCooldownTot('claude');
+  const cooldown = managerCooldownTot('claude', nu());
   const programma = opties.programma ?? maakClaudeProgramma();
 
   const valTerug = async (reden: string): Promise<ManagerUitkomst> => {
     const duur = Date.now() - begin;
     try {
       const antwoord = await opties.gratisVraag(input, systeem);
-      logManagerCall(stoel, 'gratis', true, actie, 'ok', duur, reden);
+      logManagerCall(stoel, 'gratis', true, actie, 'ok', duur, reden, nu());
       return {
         ok: true,
         tekst: antwoord.tekst,
@@ -77,21 +77,21 @@ export async function claudeMetVallback(
         bron: 'gratis',
         invaller: true,
         duurMs: duur,
-        gebruikt: managerGebruik('claude'),
+        gebruikt: managerGebruik('claude', nu()),
         maximum,
-        cooldownTot: managerCooldownTot('claude'),
+        cooldownTot: managerCooldownTot('claude', nu()),
       };
     } catch (fout) {
       const melding = fout instanceof Error ? fout.message : String(fout);
-      logManagerCall(stoel, 'gratis', true, actie, 'fout', duur, melding);
+      logManagerCall(stoel, 'gratis', true, actie, 'fout', duur, melding, nu());
       return {
         ok: false,
         invaller: true,
         duurMs: duur,
         fout: melding,
-        gebruikt: managerGebruik('claude'),
+        gebruikt: managerGebruik('claude', nu()),
         maximum,
-        cooldownTot: managerCooldownTot('claude'),
+        cooldownTot: managerCooldownTot('claude', nu()),
       };
     }
   };
@@ -99,24 +99,24 @@ export async function claudeMetVallback(
   if (!instellingen.claude.enabled) return valTerug('Claude staat uit');
 
   if (cooldown) {
-    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, `limiet tot ${cooldown}`);
+    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, `limiet tot ${cooldown}`, nu());
     return valTerug(`limiet tot ${cooldown}`);
   }
 
-  if (managerGebruik('claude') >= maximum) {
-    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, 'daglimiet bereikt');
+  if (managerGebruik('claude', nu()) >= maximum) {
+    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, 'daglimiet bereikt', nu());
     return valTerug('daglimiet bereikt');
   }
 
   if (!(await programma.beschikbaar())) {
-    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, 'niet geinstalleerd');
+    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, 'niet geinstalleerd', nu());
     return valTerug('niet geinstalleerd');
   }
 
-  const reservatie = reserveManager('claude', maximum);
+  const reservatie = reserveManager('claude', maximum, nu());
   if (!reservatie.ok) {
     const reden = reservatie.cooldownTot ? `limiet tot ${reservatie.cooldownTot}` : 'daglimiet bereikt';
-    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, reden);
+    logManagerCall(stoel, 'claude', false, actie, 'overgeslagen', 0, reden, nu());
     return valTerug(reden);
   }
 
@@ -134,7 +134,7 @@ export async function claudeMetVallback(
   const duur = Date.now() - begin;
 
   if (uit.soort === 'antwoord') {
-    logManagerCall(stoel, 'claude', false, actie, 'ok', duur, null);
+    logManagerCall(stoel, 'claude', false, actie, 'ok', duur, null, nu());
     return {
       ok: true,
       tekst: uit.tekst,
@@ -153,13 +153,13 @@ export async function claudeMetVallback(
     const pause = genoemd && Date.parse(genoemd) > nu().getTime()
       ? genoemd
       : new Date(nu().getTime() + 3_600_000).toISOString();
-    setManagerCooldownTot('claude', pause, 'limiet herkend');
-    logManagerCall(stoel, 'claude', false, actie, 'limiet', duur, `limiet tot ${pause}`);
+    setManagerCooldownTot('claude', pause, 'limiet herkend', nu());
+    logManagerCall(stoel, 'claude', false, actie, 'limiet', duur, `limiet tot ${pause}`, nu());
     return valTerug(`limiet tot ${pause}`);
   }
 
   const melding = uit.soort === 'fout' ? uit.melding : `Het programma stopte met ${uit.soort}.`;
-  logManagerCall(stoel, 'claude', false, actie, 'fout', duur, melding);
+  logManagerCall(stoel, 'claude', false, actie, 'fout', duur, melding, nu());
   return valTerug(melding);
 }
 
