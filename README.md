@@ -31,6 +31,7 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Achtergrondrondjes | Gebouwd en getest met nagebootste AI's en een nagemaakte klok. Standaard uit |
 | Taken uitdelen vanuit het gesprek | Gebouwd en getest met nagemaakte programma's. Zeg "laat iemand …", "zet Kilo aan …" of "maak een taak: …". Standaard geen werkmap en geen programma aan; instellen in Instellingen > Taken & programma's. Nog niet met echte Kilo of OpenCode getest |
 | Meekijken (Workflow: wie doet wat / waar wacht je op) | Gebouwd en getest: rustige lijst uit de tabel taken en de AI-limieten, met stand, duur, wie/nakijken en wat op je wacht; Lola antwoordt in hoogstens drie zinnen zonder AI-aanroep |
+| Apps (tabblad Apps) | Gebouwd en getest: lijst uit de tabel apps met StudyBuddy bovenaan, starten alleen op id zonder shell (.exe, .cmd, .lnk, .html of https:// en http://localhost), toevoegen of wijzigen vraagt eerst een klik. "Open StudyBuddy" of "Start StudyBuddy" in het gesprek; bij twee gelijke namen vraagt Lola welke. |
 | Skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
@@ -48,6 +49,7 @@ scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts
 - `server/db.ts`: opslag, scorebord, stoelen, manager-verbruik en -pauzes, noodstop. Modellen staan in `DEFAULT_PROVIDERS`.
 - `server/taken.ts`, `server/uitdelen.ts`, `server/toestemming.ts` en `server/lola.ts` (TaakKoppeling): taken uit het gesprek, goedkeuringen, werkmap en het starten van programma's. Alle acties gaan langs `mag(actie)`; vlak voor elk bestand controleert `padBinnenWerkmap` het echte pad met `fs.realpath` en `path.relative`. API: `GET/POST /api/taken`, `POST /api/taken/:id/stop`, `GET /api/meekijken`, `GET /api/programmas`.
 - `src/meekijken.ts` en `src/components/TakenLijst.tsx`: de rustige workflowlijst en de Lola-antwoorden. De gegevens komen uit `/api/meekijken` en de tabel taken; er wordt niets verzonnen.
+- `server/apps.ts` en `src/components/AppsView.tsx`: tabblad Apps. De lijst komt uit de tabel apps (`GET /api/apps`); starten gaat alleen op id (`POST /api/apps/:id/start`), het pad of adres komt uit de database en start met `shell: false` en losse argumenten. Toevoegen en wijzigen vragen eerst een klik (`POST /api/apps`, `PATCH /api/apps/:id`) en lopen langs `mag(actie)`. Geen enkel pad staat in de code; de gebruiker voegt apps toe via het scherm.
 - `data/` blijft op je computer en gaat niet naar GitHub.
 
 ## Regels voor elke AI die meebouwt
