@@ -16,6 +16,7 @@ import {
   Home,
   MessageSquare,
   Volume2,
+  Eye,
 } from 'lucide-react';
 import type {
   ApprovalRecord,
@@ -25,6 +26,7 @@ import type {
   LolaSettings,
   ManagerSeatStatus,
   MascotState,
+  MeekijkTaak,
   MemoryItem,
   ProviderUsage,
   RouteType,
@@ -39,10 +41,12 @@ import { KeeshondMascot, VoiceWaveBars, getMascotLabel } from './components/Kees
 import { NoodstopScreen } from './components/NoodstopScreen';
 import { ApprovalCard } from './components/ApprovalCard';
 import { WorkflowActivity } from './components/WorkflowActivity';
+import { TakenLijst } from './components/TakenLijst';
+import { bouwMeekijken } from './meekijken';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SessionsView } from './components/SessionsView';
 
-type MainView = 'home' | 'sessies' | 'instellingen';
+type MainView = 'home' | 'sessies' | 'meekijken' | 'instellingen';
 
 interface SpeechRecognitionInstance {
   lang: string;
@@ -95,6 +99,7 @@ export default function App() {
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<number, boolean>>({});
 
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  const [taken, setTaken] = useState<MeekijkTaak[]>([]);
   const [activityViewMode, setActivityViewMode] = useState<'lijst' | 'stroom'>('lijst');
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
   const [selectedStep, setSelectedStep] = useState<WorkflowStep | null>(null);
@@ -160,10 +165,11 @@ export default function App() {
   // ── Data fetching ──
   const refreshAll = useCallback(async (sessionIdOverride?: string) => {
     try {
-      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes] = await Promise.all([
+      const [statusRes, sessRes, actRes, takenRes, apprRes, provRes, citrepRes, memRes] = await Promise.all([
         fetch('/api/status'),
         fetch('/api/sessions'),
         fetch('/api/activity'),
+        fetch('/api/taken'),
         fetch('/api/approvals'),
         fetch('/api/providers'),
         fetch('/api/citrep'),
@@ -195,6 +201,10 @@ export default function App() {
         const ad = await actRes.json();
         setTasks(ad.tasks || []);
       }
+      if (takenRes.ok) {
+        const td = await takenRes.json();
+        setTaken(td.taken || []);
+      }
       if (apprRes.ok) {
         const ap = await apprRes.json();
         setApprovals(ap.approvals || []);
@@ -220,6 +230,10 @@ export default function App() {
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    if (view === 'meekijken') refreshAll();
+  }, [view, refreshAll]);
 
   // Scroll chat smoothly to latest message
   useEffect(() => {
@@ -1287,6 +1301,15 @@ export default function App() {
           </div>
         )}
 
+        {view === 'meekijken' && (
+          <div className="flex-1 overflow-y-auto">
+            <TakenLijst
+              overzicht={bouwMeekijken(taken, providers, managers, new Date())}
+              onRefresh={() => void refreshAll()}
+            />
+          </div>
+        )}
+
         {view === 'instellingen' && (
           <div className="flex-1 overflow-y-auto">
             <SettingsView
@@ -1349,6 +1372,16 @@ export default function App() {
         >
           <MessageSquare className="w-4 h-4" />
           <span>Sessies</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView('meekijken')}
+          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
+          style={{ color: view === 'meekijken' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
+        >
+          <Eye className="w-4 h-4" />
+          <span>Meekijken</span>
         </button>
 
         <button

@@ -202,6 +202,48 @@ export interface LolaSettings {
   managerInstelling?: ManagerInstelling;
 }
 
+export type MeekijkStand =
+  | 'klaargezet'
+  | 'wacht-op-ja'
+  | 'bezig'
+  | 'nakijken'
+  | 'klaar'
+  | 'mislukt'
+  | 'gestopt';
+
+export interface MeekijkTaak {
+  id: string;
+  opdracht: string;
+  uitvoerder: string | null;
+  nakijker: string | null;
+  stand: MeekijkStand;
+  gemaakt: string;
+  gewijzigd: string;
+  bewijs: string | null;
+}
+
+export interface MeekijkTaakRij {
+  id: string;
+  opdracht: string;
+  uitvoerder: string | null;
+  nakijker: string | null;
+  stand: MeekijkStand;
+  standLabel: string;
+  sindsMs: number;
+}
+
+export interface MeekijkZonderVerbruik {
+  naam: string;
+  reden: 'pauze' | 'limiet';
+  tot: string | null;
+}
+
+export interface MeekijkOverzicht {
+  wachtOpJou: MeekijkTaakRij[];
+  taken: MeekijkTaakRij[];
+  zonderVerbruik: MeekijkZonderVerbruik[];
+}
+
 export interface StatusResponse {
   killSwitch: boolean;
   aiConfigured: boolean;

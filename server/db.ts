@@ -19,6 +19,7 @@ import type {
   WorkflowStep,
 } from '../src/types.ts';
 import { lokaleDag } from './rondes.ts';
+import { Taken } from './taken.ts';
 import type { RondeStand } from './rondes.ts';
 
 const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
@@ -605,6 +606,14 @@ export function getRecentTasks(limit = 5): TaskRecord[] {
     created_at: r.created_at,
     updated_at: r.updated_at,
   }));
+}
+
+let takenWinkel: Taken | null = null;
+
+/** De tabel `taken` uit stap 5, voor het scherm Meekijken en de API. */
+export function getTaken(): Taken {
+  takenWinkel ??= new Taken(db);
+  return takenWinkel;
 }
 
 export const ALLOWED_ENV_KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY'];
