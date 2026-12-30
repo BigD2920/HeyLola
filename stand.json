@@ -1,5 +1,5 @@
 {
- "tijd": 1798589273224,
+ "tijd": 1798590425572,
  "pct": 75.8,
  "klaar": 9,
  "totaal": 13,
@@ -69,10 +69,10 @@
   },
   {
    "naam": "5c: alles aan Lola koppelen",
-   "zin": "wordt gebouwd",
+   "zin": "wordt getest",
    "p": 85,
-   "fase": 1,
-   "wie": "gemini-licht"
+   "fase": 2,
+   "wie": "herstel"
   },
   {
    "naam": "7: meekijken",
