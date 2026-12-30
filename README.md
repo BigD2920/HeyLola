@@ -58,4 +58,4 @@ scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts
 
 ## Stresstest
 
-`npm run stress` start de echte server met een nagemaakte AI (gratis, zonder internet) en toont een tabel met proef, verwacht, gemeten en geslaagd. Zakt een proef, dan eindigt het met foutcode 1. Deel 1: bezette poort, 200 vragen met geheugenmeting, twee tabbladen tegelijk, antwoord van 5 MB, harde stop en herstart, database op slot.
+`npm run stress` start de echte server met een nagemaakte AI (gratis, zonder internet) en toont een tabel met proef, verwacht, gemeten en geslaagd. Zakt een proef, dan eindigt het met foutcode 1. Proeven: bezette poort, 200 vragen met geheugenmeting, twee tabbladen tegelijk, antwoord van 5 MB, harde stop en herstart, database op slot, stap 1 (50 na elkaar, 10 tegelijk), stap 4 (toestemming onder druk), verspringende klok en stap 7 (meekijken tijdens drukte). Stap 2, 5 en 6 zitten nog niet in de stresstest.
