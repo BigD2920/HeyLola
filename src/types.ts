@@ -185,6 +185,52 @@ export interface CitrepResponse {
   sitrep: SitrepEntry[];
 }
 
+export interface ProgrammaInstelling {
+  id: string;
+  naam: string;
+  commando: string;
+  model: string;
+  aan: boolean;
+  gevonden?: boolean;
+}
+
+export type TaakStand =
+  | 'klaargezet'
+  | 'wacht-op-ja'
+  | 'bezig'
+  | 'nakijken'
+  | 'klaar'
+  | 'mislukt'
+  | 'gestopt';
+
+export interface Taak {
+  id: string;
+  opdracht: string;
+  uitvoerder: string | null;
+  nakijker: string | null;
+  stand: TaakStand;
+  pogingen: number;
+  gemaakt: string;
+  gewijzigd: string;
+  bewijs: string | null;
+}
+
+export type MeekijkenToestand = 'beschikbaar' | 'op-daglimiet' | 'op-pauze' | 'geen-sleutel' | 'uit';
+
+export interface MeekijkenLimiet {
+  naam: string;
+  toestand: MeekijkenToestand;
+  verbruik: number;
+  maximum: number | null;
+  tot: string | null;
+  zonderVerbruik?: boolean;
+}
+
+export interface MeekijkenGegevens {
+  taken: Taak[];
+  limieten: MeekijkenLimiet[];
+}
+
 export interface LolaSettings {
   theme: string;
   reducedMotion: boolean;
@@ -200,48 +246,8 @@ export interface LolaSettings {
   projects: string[];
   skills: Array<{ id: string; name: string; description: string; enabled: boolean }>;
   managerInstelling?: ManagerInstelling;
-}
-
-export type MeekijkStand =
-  | 'klaargezet'
-  | 'wacht-op-ja'
-  | 'bezig'
-  | 'nakijken'
-  | 'klaar'
-  | 'mislukt'
-  | 'gestopt';
-
-export interface MeekijkTaak {
-  id: string;
-  opdracht: string;
-  uitvoerder: string | null;
-  nakijker: string | null;
-  stand: MeekijkStand;
-  gemaakt: string;
-  gewijzigd: string;
-  bewijs: string | null;
-}
-
-export interface MeekijkTaakRij {
-  id: string;
-  opdracht: string;
-  uitvoerder: string | null;
-  nakijker: string | null;
-  stand: MeekijkStand;
-  standLabel: string;
-  sindsMs: number;
-}
-
-export interface MeekijkZonderVerbruik {
-  naam: string;
-  reden: 'pauze' | 'limiet';
-  tot: string | null;
-}
-
-export interface MeekijkOverzicht {
-  wachtOpJou: MeekijkTaakRij[];
-  taken: MeekijkTaakRij[];
-  zonderVerbruik: MeekijkZonderVerbruik[];
+  werkmap: string | null;
+  programmas: ProgrammaInstelling[];
 }
 
 export interface StatusResponse {

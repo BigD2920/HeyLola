@@ -26,7 +26,7 @@ import {
   syncMemoryMarkdown,
 } from './server/db.ts';
 import { startAchtergrondRondes } from './server/rondes.ts';
-import { handleChatTurn, runCitrepEvaluationRound } from './server/lola.ts';
+import { handleChatTurn, meekijkenGegevens, runCitrepEvaluationRound, taakKoppeling } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
 import type { LolaSettings, RouteType } from './src/types.ts';
 
@@ -120,7 +120,31 @@ function keurInstellingen(
     uit.managerInstelling = { enabled, dagMaximum };
   }
 
+  if ('werkmap' in bron) {
+    if (bron.werkmap !== null && typeof bron.werkmap !== 'string') return fout('werkmap', 'moet een map of leeg zijn');
+    uit.werkmap = bron.werkmap;
+  }
+  if ('programmas' in bron) {
+    const lijst = bron.programmas;
+    const goed =
+      Array.isArray(lijst) &&
+      lijst.length <= 20 &&
+      lijst.every((p) => typeof p === 'object' && p !== null && typeof (p as Record<string, unknown>).id === 'string');
+    if (!goed) return fout('programmas', 'moet een lijst met programma\'s zijn');
+    uit.programmas = lijst;
+  }
+
   return { ok: true, waarde: uit as Partial<LolaSettings> };
+}
+
+async function verrijkSettings(settings: ReturnType<typeof getSettings>) {
+  // Kiezen welke programma's gevonden zijn mag nooit /api/status laten omvallen:
+  // de status bepaalt of Hey Lola bruikbaar is, ook als een programma zoek is.
+  try {
+    return { ...settings, programmas: await taakKoppeling.programmas() };
+  } catch {
+    return settings;
+  }
 }
 
 async function startServer() {
@@ -147,17 +171,19 @@ async function startServer() {
 
   // ── API Routes ──
 
-  app.get('/api/status', (_req, res) => {
+  app.get('/api/status', async (_req, res) => {
     const sessions = getSessions();
     const activeSessionId = sessions[0]?.id || createSession('Welkom bij Hey Lola', 'Persoonlijk').id;
     const pendingCount = (
       db.prepare("SELECT COUNT(*) as c FROM approvals WHERE status = 'pending'").get() as { c: number }
     ).c;
 
+    const settings = await verrijkSettings(getSettings());
     res.json({
       killSwitch: isKillSwitchActive(),
       aiConfigured: ALLOWED_ENV_KEYS.some(hasKey),
-      settings: getSettings(),
+      settings,
+      programmas: settings.programmas,
       managers: getManagerSeats(),
       pendingApprovalsCount: pendingCount,
       autostart: getAutostart(),
@@ -209,8 +235,41 @@ async function startServer() {
     res.json({ tasks: getRecentTasks(5) });
   });
 
+  app.get('/api/programmas', async (_req, res) => {
+    res.json({ programmas: await taakKoppeling.programmas() });
+  });
+
   app.get('/api/taken', (_req, res) => {
-    res.json({ taken: getTaken().lijst() });
+    res.json({ taken: taakKoppeling.lijst() });
+  });
+
+  app.get('/api/meekijken', (_req, res) => {
+    res.json(meekijkenGegevens());
+  });
+
+  app.post('/api/taken', async (req, res) => {
+    try {
+      if (isKillSwitchActive()) {
+        return res.status(409).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+      }
+      const opdracht = typeof req.body?.opdracht === 'string' ? req.body.opdracht.trim() : '';
+      const uitvoerder = typeof req.body?.uitvoerder === 'string' ? req.body.uitvoerder : undefined;
+      const besluit = await taakKoppeling.maakTaak(opdracht, uitvoerder);
+      if (besluit.soort === 'nooit') return res.status(400).json(besluit);
+      res.status(201).json(besluit);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Taak kon niet worden gemaakt.' });
+    }
+  });
+
+  app.post('/api/taken/:id/stop', async (req, res) => {
+    try {
+      const taak = await taakKoppeling.stopTaak(req.params.id);
+      res.json({ ok: true, taak });
+    } catch (err) {
+      const bericht = err instanceof Error ? err.message : 'Taak kon niet worden gestopt.';
+      res.status(bericht === 'Taak niet gevonden.' ? 404 : 409).json({ error: bericht });
+    }
   });
 
   app.get('/api/citrep', (_req, res) => {
@@ -255,13 +314,27 @@ async function startServer() {
     res.json({ approvals: getApprovals(), audit: getAuditLogs(30) });
   });
 
-  app.post('/api/approvals/:id/decide', (req, res) => {
+  app.post('/api/approvals/:id/decide', async (req, res) => {
     const id = Number(req.params.id);
     const gekozen = req.body?.decision;
     if (gekozen !== 'approved' && gekozen !== 'rejected') {
       return res.status(400).json({ error: 'Kies "approved" of "rejected".' });
     }
     const decision: 'approved' | 'rejected' = gekozen;
+
+    const taakBesluit = await taakKoppeling.goedkeur(id, decision);
+    if (taakBesluit.behandeld) {
+      if (!taakBesluit.ok) {
+        return res.status(400).json({ error: taakBesluit.reden || 'Goedkeuring geweigerd.', approvals: getApprovals() });
+      }
+      return res.json({
+        ok: true,
+        status: decision,
+        approvals: getApprovals(),
+        taak: taakBesluit.taak,
+        bericht: taakBesluit.bericht,
+      });
+    }
     const appr = db.prepare('SELECT * FROM approvals WHERE id = ?').get(id) as
       | { id: number; task_id: number | null; title: string; tool_name: string }
       | undefined;
@@ -408,14 +481,16 @@ async function startServer() {
     res.json({ providers: getProviders() });
   });
 
-  app.get('/api/settings', (_req, res) => {
-    res.json({ settings: getSettings() });
+  app.get('/api/settings', async (_req, res) => {
+    res.json({ settings: await verrijkSettings(getSettings()) });
   });
 
-  app.put('/api/settings', (req, res) => {
+  app.put('/api/settings', async (req, res) => {
     const gekeurd = keurInstellingen(req.body);
     if (!gekeurd.ok) return res.status(400).json({ error: gekeurd.fout });
-    res.json({ settings: saveSettings(gekeurd.waarde) });
+    const updated = await verrijkSettings(saveSettings(gekeurd.waarde));
+    taakKoppeling.start();
+    res.json({ settings: updated });
   });
 
   app.post('/api/autostart', (req, res) => {
@@ -432,6 +507,8 @@ async function startServer() {
   app.post('/api/kill-switch', (req, res) => {
     const active = Boolean(req.body?.active);
     setKillSwitch(active);
+    if (active) taakKoppeling.stop();
+    else taakKoppeling.start();
     res.json({ killSwitch: isKillSwitchActive() });
   });
 
@@ -468,11 +545,14 @@ async function startServer() {
     meld: (tekst) => console.log(tekst),
   });
 
+  taakKoppeling.start();
+
   const server = app.listen(PORT, HOST, () => {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
   });
 
   const sluitAf = () => {
+    taakKoppeling.stop();
     stopAchtergrond();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();

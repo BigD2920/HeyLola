@@ -97,7 +97,7 @@ function alsTaak(rij: Rij): Taak {
 }
 
 function tekstOfLeeg(waarde: unknown): string | null {
-  return typeof waarde === 'string' && waarde.trim().length > 0 ? waarde : null;
+  return typeof waarde === 'string' && waarde.replace(/[\p{Cf}\p{Cc}]/gu, '').trim().length > 0 ? waarde : null;
 }
 
 // Een naam zonder onzichtbare tekens en spaties eromheen, zodat "mimo " en "mimo" dezelfde AI zijn.
@@ -111,7 +111,7 @@ function zelfdeNaam(a: unknown, b: unknown): boolean {
 
 function controleerVeld(naam: string, waarde: unknown): Error | null {
   if (waarde === undefined || waarde === null) return null;
-  if (typeof waarde !== 'string' || waarde.trim().length === 0) {
+  if (tekstOfLeeg(waarde) === null) {
     return new Error(`${naam} moet een niet-lege tekst of null zijn.`);
   }
   return null;

@@ -1,115 +1,212 @@
-import React from 'react';
-import { RefreshCw } from 'lucide-react';
-import type { MeekijkOverzicht, MeekijkTaakRij } from '../types';
-import { duurTekst } from '../meekijken';
+import { Check, Clock, Pause, UserCheck, X } from 'lucide-react';
+import { formatLimiet, type MeekijkenLijst, type MeekijkenRegel } from '../meekijken';
+import type { TaakStand } from '../types';
 
 interface TakenLijstProps {
-  overzicht: MeekijkOverzicht;
-  onRefresh?: () => void;
+  data: MeekijkenLijst;
+  onStopTaak?: (id: string) => void | Promise<void>;
 }
 
-function totTekst(tot: string | null): string {
-  if (!tot) return '';
-  const datum = new Date(tot);
-  if (Number.isNaN(datum.getTime())) return '';
-  return datum.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+function StatusIcon({ stand }: { stand: TaakStand }) {
+  const klass = 'w-3.5 h-3.5 shrink-0';
+  switch (stand) {
+    case 'wacht-op-ja':
+      return <UserCheck className={klass} aria-hidden="true" />;
+    case 'bezig':
+      return <Clock className={klass} aria-hidden="true" />;
+    case 'nakijken':
+      return <Check className={klass} aria-hidden="true" />;
+    case 'klaargezet':
+      return <Pause className={klass} aria-hidden="true" />;
+    case 'klaar':
+      return <Check className={klass} aria-hidden="true" />;
+    case 'mislukt':
+    case 'gestopt':
+      return <X className={klass} aria-hidden="true" />;
+  }
 }
 
-const TaakRij: React.FC<{ taak: MeekijkTaakRij }> = ({ taak }) => (
-  <li
-    className="rounded-xl border p-3 space-y-1"
-    style={{ backgroundColor: 'var(--lola-bg)', borderColor: 'var(--lola-border)' }}
-  >
-    <p className="text-sm font-medium break-words" style={{ color: 'var(--lola-text)' }}>
-      {taak.opdracht}
-    </p>
-    <p className="text-xs break-words" style={{ color: 'var(--lola-text-muted)' }}>
-      <span>Stand: {taak.standLabel}</span>
-      <span> · Uitvoerder: {taak.uitvoerder ?? 'nog niemand'}</span>
-      <span> · Sinds: {duurTekst(taak.sindsMs)}</span>
-      {taak.nakijker ? <span> · Nakijker: {taak.nakijker}</span> : null}
-    </p>
-  </li>
-);
+function formatTijd(iso: string): string {
+  const datum = new Date(iso);
+  if (Number.isNaN(datum.getTime())) return 'onbekend';
+  return datum.toLocaleString('nl-BE', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
-/** Stap 7: Meekijken. Een gewone lijst uit de tabel `taken` en de limieten. */
-export const TakenLijst: React.FC<TakenLijstProps> = ({ overzicht, onRefresh }) => (
-  <section aria-labelledby="meekijken-kop" className="p-4 sm:p-6 max-w-3xl mx-auto space-y-5">
-    <div className="flex items-center justify-between gap-3 flex-wrap">
-      <h2 id="meekijken-kop" className="text-base font-semibold" style={{ color: 'var(--lola-text)' }}>
-        Meekijken
-      </h2>
-      {onRefresh && (
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: 'var(--lola-surface)',
-            borderColor: 'var(--lola-border)',
-            color: 'var(--lola-text)',
-          }}
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Vernieuwen</span>
-        </button>
-      )}
-    </div>
-    <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-      Alleen uit de echte taken en de limieten. Er is niets verzonnen.
-    </p>
+function TaakRegel({
+  regel,
+  onStopTaak,
+}: {
+  regel: MeekijkenRegel;
+  onStopTaak?: (id: string) => void | Promise<void>;
+}) {
+  const kanStoppen =
+    regel.stand === 'klaargezet' || regel.stand === 'bezig' || regel.stand === 'wacht-op-ja';
 
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold" style={{ color: 'var(--lola-text)' }}>
-        Wacht op jou
-      </h3>
-      {overzicht.wachtOpJou.length === 0 ? (
-        <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-          Er wacht niets op jou.
+  return (
+    <li>
+      <article
+        aria-label={`Taak: ${regel.opdracht}`}
+        className="rounded-xl border p-3 space-y-2 sm:p-4"
+        style={{ borderColor: 'var(--lola-border)', backgroundColor: 'var(--lola-surface)' }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="font-medium break-words">{regel.opdracht}</p>
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
+            style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
+          >
+            <StatusIcon stand={regel.stand} />
+            {regel.standLabel}
+          </span>
+        </div>
+
+        <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+          <div>
+            <dt style={{ color: 'var(--lola-text-muted)' }}>Werkt</dt>
+            <dd>{regel.uitvoerder ?? 'nog geen uitvoerder'}</dd>
+          </div>
+          <div>
+            <dt style={{ color: 'var(--lola-text-muted)' }}>Nakijkt</dt>
+            <dd>{regel.nakijker ?? '—'}</dd>
+          </div>
+          <div>
+            <dt style={{ color: 'var(--lola-text-muted)' }}>Stand</dt>
+            <dd>{regel.standLabel}</dd>
+          </div>
+          <div>
+            <dt style={{ color: 'var(--lola-text-muted)' }}>Hoelang</dt>
+            <dd>
+              <time dateTime={regel.gewijzigd}>{regel.duurTekst}</time> sinds {formatTijd(regel.gewijzigd)}
+            </dd>
+          </div>
+          <div>
+            <dt style={{ color: 'var(--lola-text-muted)' }}>Pogingen</dt>
+            <dd>{regel.pogingen}</dd>
+          </div>
+        </dl>
+
+        {regel.bewijs && (
+          <p className="text-sm break-words">
+            <span style={{ color: 'var(--lola-text-muted)' }}>Bewijs: </span>
+            {regel.bewijs}
+          </p>
+        )}
+
+        {kanStoppen && onStopTaak && (
+          <button
+            type="button"
+            onClick={() => void onStopTaak(regel.id)}
+            className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+            style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
+          >
+            Stop
+          </button>
+        )}
+      </article>
+    </li>
+  );
+}
+
+export function TakenLijst({ data, onStopTaak }: TakenLijstProps) {
+  return (
+    <section aria-labelledby="workflow-titel" className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6">
+      <header className="space-y-2">
+        <h1 id="workflow-titel" className="font-display text-2xl font-bold">
+          Workflow
+        </h1>
+        <p className="text-sm" style={{ color: 'var(--lola-text-muted)' }}>
+          Wat er in de tabel taken staat en welke AI's op een limiet zitten. Alles komt uit die
+          gegevens; er wordt niets verzonnen.
         </p>
-      ) : (
-        <ul className="space-y-2" aria-label="Taken die op jou wachten">
-          {overzicht.wachtOpJou.map((taak) => (
-            <TaakRij key={taak.id} taak={taak} />
-          ))}
-        </ul>
-      )}
-    </div>
+      </header>
 
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold" style={{ color: 'var(--lola-text)' }}>
-        Taken
-      </h3>
-      {overzicht.taken.length === 0 ? (
-        <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-          Nog geen taken. Zodra er werk klaargezet of uitgevoerd wordt, staat het hier.
-        </p>
-      ) : (
-        <ul className="space-y-2" aria-label="Alle taken">
-          {overzicht.taken.map((taak) => (
-            <TaakRij key={taak.id} taak={taak} />
-          ))}
-        </ul>
-      )}
-    </div>
+      <p className="text-sm font-medium" aria-live="polite" style={{ color: 'var(--lola-text-muted)' }}>
+        {data.taken.length} {data.taken.length === 1 ? 'taak' : 'taken'}
+        {data.wachtOpGebruiker.length > 0
+          ? ` · ${data.wachtOpGebruiker.length} wacht op jouw`
+          : ' · niets wacht op jouw'}
+        {data.zonderVerbruik.length > 0 ? ` · ${data.zonderVerbruik.length} zonder verbruik` : ''}
+      </p>
 
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold" style={{ color: 'var(--lola-text)' }}>
-        Zonder verbruik
-      </h3>
-      {overzicht.zonderVerbruik.length === 0 ? (
-        <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-          Iedereen heeft nog verbruik.
-        </p>
-      ) : (
-        <ul className="space-y-1" aria-label="AI's zonder verbruik">
-          {overzicht.zonderVerbruik.map((z) => (
-            <li key={`${z.naam}-${z.reden}-${z.tot ?? ''}`} className="text-xs break-words" style={{ color: 'var(--lola-text)' }}>
-              {z.naam} — {z.reden === 'limiet' ? 'daglimiet bereikt' : `pauze${z.tot ? ` tot ${totTekst(z.tot)}` : ''}`}
-            </li>
-          ))}
-        </ul>
+      {data.wachtOpGebruiker.length > 0 && (
+        <section aria-labelledby="wacht-opschrift" className="space-y-2">
+          <h2 id="wacht-opschrift" className="font-display text-lg font-semibold">
+            Wacht op jouw
+          </h2>
+          <ul className="space-y-2">
+            {data.wachtOpGebruiker.map((regel) => (
+              <TaakRegel key={regel.id} regel={regel} onStopTaak={onStopTaak} />
+            ))}
+          </ul>
+        </section>
       )}
-    </div>
-  </section>
-);
+
+      <section aria-labelledby="taken-opschrift" className="space-y-2">
+        <h2 id="taken-opschrift" className="font-display text-lg font-semibold">
+          Wat er gaande is
+        </h2>
+        {data.taken.length === 0 ? (
+          <p
+            className="rounded-xl border p-4 text-sm"
+            style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text-muted)' }}
+          >
+            Er is nu geen taak in de tabel. Er werkt niets en er wacht niets op jou.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {data.taken.map((regel) => (
+              <TaakRegel key={regel.id} regel={regel} onStopTaak={onStopTaak} />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {data.zonderVerbruik.length > 0 && (
+        <section aria-labelledby="limieten-opschrift" className="space-y-2">
+          <h2 id="limieten-opschrift" className="font-display text-lg font-semibold">
+            Zonder verbruik
+          </h2>
+          <ul className="space-y-2">
+            {data.zonderVerbruik.map((limiet) => (
+              <li
+                key={limiet.naam}
+                className="rounded-xl border p-3 text-sm"
+                style={{ borderColor: 'var(--lola-border)' }}
+              >
+                <p className="font-medium">{limiet.naam}</p>
+                <p style={{ color: 'var(--lola-text-muted)' }}>{formatLimiet(limiet)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {data.limieten.length > data.zonderVerbruik.length && (
+        <section aria-labelledby="overige-opschrift" className="space-y-2">
+          <h2 id="overige-opschrift" className="font-display text-lg font-semibold">
+            Overige AI's
+          </h2>
+          <ul className="space-y-2">
+            {data.limieten
+              .filter((limiet) => !limiet.zonderVerbruik)
+              .map((limiet) => (
+                <li
+                  key={limiet.naam}
+                  className="rounded-xl border p-3 text-sm"
+                  style={{ borderColor: 'var(--lola-border)' }}
+                >
+                  <p className="font-medium">{limiet.naam}</p>
+                  <p style={{ color: 'var(--lola-text-muted)' }}>{formatLimiet(limiet)}</p>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
+    </section>
+  );
+}

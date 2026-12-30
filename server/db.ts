@@ -10,6 +10,7 @@ import type {
   JuryEvaluator,
   LolaSettings,
   ManagerInstelling,
+  ProgrammaInstelling,
   ManagerInstellingen,
   ManagerSeatStatus,
   MemoryItem,
@@ -31,6 +32,8 @@ const KILL_SWITCH_PATH = path.join(DATA_DIR, 'KILL_SWITCH');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+// Een tweede proces (of Windows dat de vorige nog afsluit) mag niet meteen "database is locked" geven.
+db.exec('PRAGMA busy_timeout = 5000;');
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
@@ -185,6 +188,11 @@ db.exec(`
   );
 `);
 
+export const STANDAARD_PROGRAMMAS: ProgrammaInstelling[] = [
+  { id: 'kilo', naam: 'Kilo', commando: 'kilo', model: 'free', aan: false },
+  { id: 'opencode', naam: 'OpenCode', commando: 'opencode', model: 'free', aan: false },
+];
+
 export const DEFAULT_SETTINGS: LolaSettings = {
   theme: 'lola',
   reducedMotion: false,
@@ -225,6 +233,8 @@ export const DEFAULT_SETTINGS: LolaSettings = {
     },
   ],
   managerInstelling: { enabled: false, dagMaximum: 10 },
+  werkmap: null,
+  programmas: STANDAARD_PROGRAMMAS.map((p) => ({ ...p })),
 };
 
 function nowIso(): string {
@@ -448,6 +458,26 @@ export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
       dagMaximum: normaliseerMaximum(partial.managerInstelling.dagMaximum ?? bestaand.dagMaximum),
     };
   }
+  if ('werkmap' in partial) {
+    const pad = partial.werkmap;
+    merged.werkmap = typeof pad === 'string' && pad.trim() ? path.resolve(pad.trim()) : null;
+  }
+  if ('programmas' in partial) {
+    const lijst = Array.isArray(partial.programmas) ? partial.programmas : [];
+    merged.programmas = STANDAARD_PROGRAMMAS.map((standaard) => {
+      const gevonden = lijst.find((p) => p && p.id === standaard.id);
+      return {
+        ...standaard,
+        commando: typeof gevonden?.commando === 'string' && gevonden.commando.trim()
+          ? gevonden.commando.trim().slice(0, 300)
+          : standaard.commando,
+        model: typeof gevonden?.model === 'string' && gevonden.model.trim()
+          ? gevonden.model.trim().slice(0, 100)
+          : standaard.model,
+        aan: gevonden?.aan === true,
+      };
+    });
+  }
   const eerlijk = metSkillsUit(merged);
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(eerlijk));
   appendAudit('settings_update', 'gebruiker', 'OK', `Instellingen bijgewerkt: ${Object.keys(partial).join(', ')}`);
@@ -479,10 +509,10 @@ export function saveManagerInstellingen(partial: Partial<ManagerInstelling>): Ma
   return volgende;
 }
 
-export function managerGebruik(manager: string): number {
+export function managerGebruik(manager: string, nu: Date = new Date()): number {
   const rij = db
     .prepare('SELECT aantal FROM manager_verbruik WHERE manager = ? AND datum = ?')
-    .get(manager, new Date().toISOString().slice(0, 10)) as { aantal: number } | undefined;
+    .get(manager, nu.toISOString().slice(0, 10)) as { aantal: number } | undefined;
   return Number(rij?.aantal ?? 0);
 }
 
@@ -493,17 +523,18 @@ export function managerCooldownTot(manager: string, nu: Date = new Date()): stri
   return rij?.tot ?? null;
 }
 
-export function setManagerCooldownTot(manager: string, tot: string, reden: string): void {
+export function setManagerCooldownTot(manager: string, tot: string, reden: string, nu: Date = new Date()): void {
   db.prepare(
     'INSERT OR REPLACE INTO manager_cooldown (manager, tot, reden, updated_at) VALUES (?, ?, ?, ?)'
-  ).run(manager, tot, reden, new Date().toISOString());
+  ).run(manager, tot, reden, nu.toISOString());
 }
 
 export function reserveManager(
   manager: string,
   maximum: number,
+  moment: Date = new Date(),
 ): { ok: boolean; gebruikt: number; maximum: number; cooldownTot: string | null } {
-  const nu = new Date().toISOString();
+  const nu = moment.toISOString();
   const vandaag = nu.slice(0, 10);
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -512,7 +543,7 @@ export function reserveManager(
       .get(manager, nu) as { tot: string } | undefined;
     if (cooldown) {
       db.exec('COMMIT');
-      return { ok: false, gebruikt: managerGebruik(manager), maximum, cooldownTot: cooldown.tot };
+      return { ok: false, gebruikt: managerGebruik(manager, moment), maximum, cooldownTot: cooldown.tot };
     }
 
     const bestaand = db
@@ -551,10 +582,11 @@ export function logManagerCall(
   status: string,
   latencyMs: number,
   errorMsg: string | null,
+  nu: Date = new Date(),
 ): void {
   db.prepare(
     'INSERT INTO manager_calls (seat, manager_name, is_invaller, action_type, status, latency_ms, error_msg, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(seat, manager, isInvaller ? 1 : 0, actionType, status, latencyMs, errorMsg, new Date().toISOString());
+  ).run(seat, manager, isInvaller ? 1 : 0, actionType, status, latencyMs, errorMsg, nu.toISOString());
 }
 
 export function getSessions(search?: string): SessionSummary[] {
@@ -972,8 +1004,9 @@ export function getCitrepData(): CitrepResponse {
 export function getManagerSeats(): ManagerSeatStatus[] {
   const instelling = getManagerInstellingen().claude;
   const maximum = normaliseerMaximum(instelling.dagMaximum);
-  const gebruik = managerGebruik('claude');
-  const cooldown = managerCooldownTot('claude');
+  const nu = new Date();
+  const gebruik = managerGebruik('claude', nu);
+  const cooldown = managerCooldownTot('claude', nu);
   const toegestaan = instelling.enabled && !cooldown && gebruik < maximum;
 
   const free = getCitrepData().candidates.filter((c) => c.status === 'beschikbaar');
