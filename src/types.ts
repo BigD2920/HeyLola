@@ -215,6 +215,22 @@ export interface Taak {
   bewijs: string | null;
 }
 
+export type MeekijkenToestand = 'beschikbaar' | 'op-daglimiet' | 'op-pauze' | 'geen-sleutel' | 'uit';
+
+export interface MeekijkenLimiet {
+  naam: string;
+  toestand: MeekijkenToestand;
+  verbruik: number;
+  maximum: number | null;
+  tot: string | null;
+  zonderVerbruik?: boolean;
+}
+
+export interface MeekijkenGegevens {
+  taken: Taak[];
+  limieten: MeekijkenLimiet[];
+}
+
 export interface LolaSettings {
   theme: string;
   reducedMotion: boolean;

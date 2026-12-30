@@ -26,7 +26,7 @@ import {
   syncMemoryMarkdown,
 } from './server/db.ts';
 import { startAchtergrondRondes } from './server/rondes.ts';
-import { handleChatTurn, runCitrepEvaluationRound, taakKoppeling } from './server/lola.ts';
+import { handleChatTurn, meekijkenGegevens, runCitrepEvaluationRound, taakKoppeling } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
 import type { RouteType } from './src/types.ts';
 
@@ -128,6 +128,10 @@ async function startServer() {
 
   app.get('/api/taken', (_req, res) => {
     res.json({ taken: taakKoppeling.lijst() });
+  });
+
+  app.get('/api/meekijken', (_req, res) => {
+    res.json(meekijkenGegevens());
   });
 
   app.post('/api/taken', async (req, res) => {
