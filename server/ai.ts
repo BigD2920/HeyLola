@@ -23,7 +23,8 @@ export interface AiAnswer {
   latencyMs: number;
 }
 
-const TIMEOUT_MS = 45_000;
+// Alleen de proeven zetten LOLA_AI_TIMEOUT_MS, om niet 45 seconden te moeten wachten.
+const TIMEOUT_MS = Number(process.env.LOLA_AI_TIMEOUT_MS) || 45_000;
 const TIJDELIJKE_FOUTEN = new Set([500, 502, 503, 504]);
 const REDEN_SLEUTEL = 'sleutel geweigerd';
 const REDEN_VERBINDING = 'geen verbinding of leeg antwoord';
@@ -110,14 +111,21 @@ function gemini(): GoogleGenAI {
 }
 
 async function callGemini(p: ProviderUsage, req: AiRequest, stop?: AbortSignal): Promise<string> {
-  const res = await gemini().interactions.create({
-    model: p.model,
-    input: req.input,
-    system_instruction: req.system,
-    generation_config: { thinking_level: req.thinking || 'low' },
-    store: false,
-  }, { signal: stop });
-  return res.output_text || '';
+  // Geef je een eigen signaal mee, dan laat de SDK haar tijdslimiet vallen: daarom zit die hier in het signaal.
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  try {
+    const res = await gemini().interactions.create({
+      model: p.model,
+      input: req.input,
+      system_instruction: req.system,
+      generation_config: { thinking_level: req.thinking || 'low' },
+      store: false,
+    }, { signal: stop ? AbortSignal.any([stop, deadline]) : deadline, maxRetries: 0 });
+    return res.output_text || '';
+  } catch (err) {
+    if (deadline.aborted) throw new DOMException('tijdslimiet', 'TimeoutError');
+    throw err;
+  }
 }
 
 /** Eén herkansing na een korte pauze bij een tijdelijke serverfout (500, 502, 503, 504). */
