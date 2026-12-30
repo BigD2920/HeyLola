@@ -11,6 +11,7 @@
     "start": "tsx server.ts --productie",
     "test": "tsx --test \"tests/*.test.ts\"",
     "build": "vite build",
+    "server:bundle": "esbuild server.ts --bundle --platform=node --format=cjs --target=node22 --external:vite --outfile=build/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
