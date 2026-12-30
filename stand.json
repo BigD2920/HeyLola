@@ -1,5 +1,5 @@
 {
- "tijd": 1798603623677,
+ "tijd": 1798604223657,
  "pct": 89.2,
  "klaar": 11,
  "totaal": 13,
@@ -83,10 +83,10 @@
   },
   {
    "naam": "12: tabblad met je apps",
-   "zin": "wacht op een vrije AI",
+   "zin": "wordt gebouwd",
    "p": 60,
-   "fase": 0,
-   "wie": ""
+   "fase": 1,
+   "wie": "particle"
   },
   {
    "naam": "9: stresstest",
