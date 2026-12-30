@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import {
   appendAudit,
   createSession,
@@ -307,6 +306,8 @@ async function startServer() {
 
   // ── Vite dev middleware vs production dist ──
   if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--productie')) {
+    // Alleen tijdens ontwikkelen: de productieversie heeft Vite niet nodig (en een installer dus ook niet).
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

@@ -15,6 +15,10 @@ Praten werkt in Chrome of Edge. Sluit het zwarte venster om Lola te stoppen.
 
 Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm run build`.
 
+## Installer (Windows)
+
+De workflow **Windows installer** (`.github/workflows/windows-installer.yml`) bouwt `HeyLola-Setup-0.1.0.exe`. Dat is een per-gebruiker installer zonder beheerdersrechten. Hij installeert in `%LOCALAPPDATA%\Programs\HeyLola` en maakt snelkoppelingen op het bureaublad en in het startmenu. Je eigen `.env` en gegevens komen in `%APPDATA%\HeyLola`. De installer bevat Node zelf, dus je hebt geen Node op de pc nodig. Downloaden: GitHub → Actions → Windows installer → artifact `HeyLola-Setup`. Bouwen kan alleen op Windows (GitHub Actions); de installer is nog niet op een gewone Windows-pc getest.
+
 ## Wat werkt en wat niet (28-12-2026)
 
 | Onderdeel | Stand |
@@ -29,6 +33,7 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Waakwoord "Hey Lola" | Gebouwd voor een open tabblad, standaard uit. Niet met een echte microfoon getest |
 | Starten met één klik, automatisch opstarten | Gebouwd. Getest op een Windows-machine van GitHub, niet op een gewone pc |
 | Achtergrondrondjes | Gebouwd en getest met nagebootste AI's en een nagemaakte klok. Standaard uit |
+| Windows-installer | Gebouwd door de workflow Windows installer; installeert per gebruiker zonder beheerdersrechten. Getest op een Windows-machine van GitHub, nog niet op een gewone pc |
 | Skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
