@@ -76,6 +76,13 @@ test('via de echte server: app toevoegen na klik, starten, tweede klik en gespre
   mappen.push(basis);
   const lola = await startServer(path.join(basis, 'data'));
 
+  // Alleen .exe/.cmd/.lnk/.html mag; buiten Windows heet node niet node.exe.
+  let programma = process.execPath;
+  if (process.platform !== 'win32') {
+    programma = path.join(basis, 'node.exe');
+    fs.symlinkSync(process.execPath, programma);
+  }
+
   const leeg = await lola.get('/api/apps');
   assert.deepEqual(leeg.apps, []);
 
@@ -91,7 +98,7 @@ test('via de echte server: app toevoegen na klik, starten, tweede klik en gespre
     uitleg: 'Leerhulp',
     versie: '1.0',
     soort: 'programma',
-    adres: process.execPath,
+    adres: programma,
     argumenten: ['-e', 'setTimeout(() => {}, 2000)'],
   });
   assert.equal(aanvraag.status, 201, JSON.stringify(aanvraag.data));
