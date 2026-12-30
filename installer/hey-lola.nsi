@@ -18,9 +18,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\node.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\app\launcher.cjs"'
-!define MUI_FINISHPAGE_RUN_TEXT "Hey Lola nu starten"
+!define MUI_FINISHPAGE_TEXT "Hey Lola is geinstalleerd. Start hem met de snelkoppeling Hey Lola op je bureaublad of in het startmenu."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
