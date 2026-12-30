@@ -16,6 +16,7 @@ import {
   eindigCitrepRonde,
   getManagerSeats,
   getMemories,
+  getProviders,
   isKillSwitchActive,
 } from './db.ts';
 import type { RondeBron } from './db.ts';
@@ -23,6 +24,7 @@ import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usab
 import type { AiAnswer } from './ai.ts';
 import { claudeMetVallback } from './managers.ts';
 import { Taken, type Taak } from './taken.ts';
+import { maakAntwoord, maakMeekijkenLijst, type MeekijkenLimiet, type MeekijkenLijst } from '../src/meekijken.ts';
 import { maakProgramma, vindUitvoerbaar, type Programma } from './programma.ts';
 import { Uitdelen, draaiTestenInMap, type GitBewerkingen, type Uitkomst as UitdeelUitkomst } from './uitdelen.ts';
 import { Toestemmingen, mag, type Actie } from './toestemming.ts';
@@ -257,6 +259,93 @@ function standaardMaakProgramma(instelling: ProgrammaInstelling): Programma {
     commando: instelling.commando,
     vasteArgumenten: instelling.model ? ['run', '-m', instelling.model] : ['run'],
   });
+}
+
+export function meekijkenGegevens(): { taken: Taak[]; limieten: MeekijkenLimiet[] } {
+  const limieten = getProviders().map((p) => {
+    const toestand: MeekijkenLimiet['toestand'] =
+      p.status === 'limiet bereikt'
+        ? 'op-daglimiet'
+        : p.status === 'cooldown'
+          ? 'op-pauze'
+          : p.status === 'geen sleutel'
+            ? 'geen-sleutel'
+            : p.status === 'uit'
+              ? 'uit'
+              : 'beschikbaar';
+    const tot = p.cooldown_until ?? (toestand === 'op-daglimiet' ? volgendeMidnight() : null);
+    return { naam: p.model, toestand, verbruik: p.requests_today, maximum: p.daily_limit, tot };
+  });
+  return { taken: taakKoppeling.lijst(), limieten };
+}
+
+function volgendeMidnight(nu: Date = new Date()): string {
+  return new Date(nu.getFullYear(), nu.getMonth(), nu.getDate() + 1, 0, 0, 0, 0).toISOString();
+}
+
+export function herkenWorkflowVraag(prompt: string): 'wie' | 'waar' | null {
+  const tekst = prompt.trim().toLowerCase().replace(/[!?.\s]+$/, '');
+  if (/^wie (doet|werkt) wat$/.test(tekst)) return 'wie';
+  if (/^(waar|wat) (wacht|moet) (je|ik) op$/.test(tekst)) return 'waar';
+  return null;
+}
+
+function maakAntwoordRonde(sessionId: string, vraag: string, antwoord: string): ChatExecutionResult {
+  const ts = nowIso();
+  const bestaand = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
+  if (!bestaand) {
+    db.prepare('INSERT INTO sessions (id, title, project, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+      sessionId,
+      vraag.slice(0, 48),
+      'Persoonlijk',
+      ts,
+      ts
+    );
+  } else {
+    db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(ts, sessionId);
+  }
+  const userInsert = db.prepare(
+    `INSERT INTO messages (session_id, role, content, short_content, route_type, source_model, tokens_in, tokens_out, latency_ms, thumb, created_at)
+     VALUES (?, 'user', ?, ?, NULL, NULL, ?, 0, 0, 0, ?)`
+  ).run(sessionId, vraag, vraag, estimateTokens(vraag), ts);
+  const assistInsert = db.prepare(
+    `INSERT INTO messages (session_id, role, content, short_content, route_type, source_model, tokens_in, tokens_out, latency_ms, thumb, approval_id, created_at)
+     VALUES (?, 'assistant', ?, ?, NULL, 'Lola', ?, 0, 0, 0, NULL, ?)`
+  ).run(sessionId, antwoord, antwoord, estimateTokens(antwoord), ts);
+  const steps: WorkflowStep[] = [
+    {
+      id: `step-werk-${Date.now()}`,
+      column: 'Antwoord',
+      label: 'Lola antwoordt uit de tabel',
+      who: 'Lola',
+      status: 'done',
+      durationMs: 0,
+      tokens: estimateTokens(antwoord),
+      inputSummary: vraag.slice(0, 120),
+      outputSummary: antwoord,
+      timestamp: ts,
+    },
+  ];
+  const taskInsert = db.prepare(
+    `INSERT INTO tasks (session_id, title, route_type, status, steps_json, created_at, updated_at)
+     VALUES (?, ?, 'simple', 'done', ?, ?, ?)`
+  ).run(sessionId, vraag.slice(0, 32) || 'Vraag', JSON.stringify(steps), ts, ts);
+  const taskId = Number(taskInsert.lastInsertRowid);
+  return {
+    userMessage: db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(userInsert.lastInsertRowid)) as unknown as ChatMessage,
+    assistantMessage: db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(assistInsert.lastInsertRowid)) as unknown as ChatMessage,
+    task: {
+      id: taskId,
+      session_id: sessionId,
+      title: vraag.slice(0, 34),
+      route_type: 'simple',
+      status: 'done',
+      steps,
+      created_at: ts,
+      updated_at: ts,
+    },
+    pendingApprovalId: null,
+  };
 }
 
 export class TaakKoppeling {
@@ -671,6 +760,13 @@ export async function handleChatTurn(
   const cleanPrompt = prompt.trim();
   if (!cleanPrompt) {
     throw new Error('Typ of spreek eerst een vraag in.');
+  }
+
+  const vraag = herkenWorkflowVraag(cleanPrompt);
+  if (vraag) {
+    const gegevens = meekijkenGegevens();
+    const lijst: MeekijkenLijst = maakMeekijkenLijst(gegevens.taken, gegevens.limieten);
+    return maakAntwoordRonde(sessionId, cleanPrompt, maakAntwoord(lijst, vraag));
   }
 
   if (herkenTaakVerzoek(cleanPrompt)) {

@@ -16,6 +16,7 @@ import {
   Home,
   MessageSquare,
   Volume2,
+  ListChecks,
 } from 'lucide-react';
 import type {
   ApprovalRecord,
@@ -26,6 +27,7 @@ import type {
   ManagerSeatStatus,
   MascotState,
   MemoryItem,
+  MeekijkenGegevens,
   ProviderUsage,
   RouteType,
   SessionSummary,
@@ -40,10 +42,12 @@ import { KeeshondMascot, VoiceWaveBars, getMascotLabel } from './components/Kees
 import { NoodstopScreen } from './components/NoodstopScreen';
 import { ApprovalCard } from './components/ApprovalCard';
 import { WorkflowActivity } from './components/WorkflowActivity';
+import { TakenLijst } from './components/TakenLijst';
+import { maakMeekijkenLijst, type MeekijkenLijst } from './meekijken';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SessionsView } from './components/SessionsView';
 
-type MainView = 'home' | 'sessies' | 'instellingen';
+type MainView = 'home' | 'sessies' | 'workflow' | 'instellingen';
 
 interface SpeechRecognitionInstance {
   lang: string;
@@ -113,6 +117,11 @@ export default function App() {
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [lolaTaken, setLolaTaken] = useState<Taak[]>([]);
+  const [meekijken, setMeekijken] = useState<MeekijkenGegevens>({ taken: [], limieten: [] });
+  const meekijkenData: MeekijkenLijst = useMemo(
+    () => maakMeekijkenLijst(meekijken.taken, meekijken.limieten),
+    [meekijken]
+  );
 
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -164,7 +173,7 @@ export default function App() {
   // ── Data fetching ──
   const refreshAll = useCallback(async (sessionIdOverride?: string) => {
     try {
-      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes, takenRes] = await Promise.all([
+      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes, takenRes, meekijkenRes] = await Promise.all([
         fetch('/api/status'),
         fetch('/api/sessions'),
         fetch('/api/activity'),
@@ -173,6 +182,7 @@ export default function App() {
         fetch('/api/citrep'),
         fetch('/api/memory'),
         fetch('/api/taken'),
+        fetch('/api/meekijken'),
       ]);
 
       if (statusRes.ok) {
@@ -221,6 +231,9 @@ export default function App() {
         const td = await takenRes.json();
         setLolaTaken(td.taken || []);
       }
+      if (meekijkenRes.ok) {
+        setMeekijken(await meekijkenRes.json());
+      }
     } catch {
       // Keep UI resilient
     }
@@ -229,6 +242,15 @@ export default function App() {
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
+
+  // Op het scherm Workflow twintig seconden frisse gegevens, zodat de lijst meelop.
+  useEffect(() => {
+    if (view !== 'workflow') return;
+    const timer = window.setInterval(() => {
+      void refreshAll();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [view, refreshAll]);
 
   // Scroll chat smoothly to latest message
   useEffect(() => {
@@ -349,11 +371,12 @@ export default function App() {
         }
 
         // Refresh approvals, managers & providers quietly
-        const [apprRes, provRes, sessRes, takenRes] = await Promise.all([
+        const [apprRes, provRes, sessRes, takenRes, meekijkenRes] = await Promise.all([
           fetch('/api/approvals'),
           fetch('/api/providers'),
           fetch('/api/sessions'),
           fetch('/api/taken'),
+          fetch('/api/meekijken'),
         ]);
         if (apprRes.ok) {
           const ap = await apprRes.json();
@@ -372,6 +395,9 @@ export default function App() {
         if (takenRes.ok) {
           const td = await takenRes.json();
           setLolaTaken(td.taken || []);
+        }
+        if (meekijkenRes.ok) {
+          setMeekijken(await meekijkenRes.json());
         }
       } catch (err) {
         if ((err as Error).name === 'AbortError') {
@@ -706,6 +732,8 @@ export default function App() {
     if (res.ok) {
       const td = await (await fetch('/api/taken')).json();
       setLolaTaken(td.taken || []);
+      const md = await (await fetch('/api/meekijken')).json();
+      setMeekijken(md);
     }
   };
 
@@ -1296,6 +1324,12 @@ export default function App() {
           </div>
         )}
 
+        {view === 'workflow' && (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <TakenLijst data={meekijkenData} onStopTaak={handleStopTaak} />
+          </div>
+        )}
+
         {view === 'sessies' && (
           <div className="flex-1 overflow-y-auto">
             <SessionsView
@@ -1350,7 +1384,7 @@ export default function App() {
       {/* BOTTOM NAVIGATION: Home · Sessies · Instellingen */}
       <nav
         aria-label="Hoofdnavigatie"
-        className="h-13 px-4 border-t flex items-center justify-center gap-8 shrink-0"
+        className="h-13 px-3 border-t flex items-center justify-center gap-1 sm:gap-4 shrink-0"
         style={{
           backgroundColor: 'var(--lola-surface)',
           borderColor: 'var(--lola-border)',
@@ -1359,31 +1393,46 @@ export default function App() {
         <button
           type="button"
           onClick={() => setView('home')}
+          aria-label="Home"
           className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
           style={{ color: view === 'home' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
         >
           <Home className="w-4 h-4" />
-          <span>Home</span>
+          <span className="hidden sm:inline">Home</span>
         </button>
 
         <button
           type="button"
           onClick={() => setView('sessies')}
+          aria-label="Sessies"
           className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
           style={{ color: view === 'sessies' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
         >
           <MessageSquare className="w-4 h-4" />
-          <span>Sessies</span>
+          <span className="hidden sm:inline">Sessies</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView('workflow')}
+          aria-label="Workflow: wie doet wat"
+          title="Workflow: wie doet wat"
+          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
+          style={{ color: view === 'workflow' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
+        >
+          <ListChecks className="w-4 h-4" />
+          <span className="hidden sm:inline">Workflow</span>
         </button>
 
         <button
           type="button"
           onClick={() => setView('instellingen')}
+          aria-label="Instellingen"
           className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
           style={{ color: view === 'instellingen' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
         >
           <Settings className="w-4 h-4" />
-          <span>Instellingen</span>
+          <span className="hidden sm:inline">Instellingen</span>
         </button>
       </nav>
     </div>

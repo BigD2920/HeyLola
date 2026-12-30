@@ -30,6 +30,7 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 | Starten met één klik, automatisch opstarten | Gebouwd. Getest op een Windows-machine van GitHub, niet op een gewone pc |
 | Achtergrondrondjes | Gebouwd en getest met nagebootste AI's en een nagemaakte klok. Standaard uit |
 | Taken uitdelen vanuit het gesprek | Gebouwd en getest met nagemaakte programma's. Zeg "laat iemand …", "zet Kilo aan …" of "maak een taak: …". Standaard geen werkmap en geen programma aan; instellen in Instellingen > Taken & programma's. Nog niet met echte Kilo of OpenCode getest |
+| Meekijken (Workflow: wie doet wat / waar wacht je op) | Gebouwd en getest: rustige lijst uit de tabel taken en de AI-limieten, met stand, duur, wie/nakijken en wat op je wacht; Lola antwoordt in hoogstens drie zinnen zonder AI-aanroep |
 | Skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
@@ -45,7 +46,8 @@ scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts
 - `server/managers.ts`: Claude via één vast programma (`-p --output-format text --tools ""`, vraag via stdin, tijdelijke lege map, 90 seconden). Standalone uit, dagmaximum 10, limiet met pauze tot de genoemde tijd of 1 uur, daarna gratis. De teller zit in SQLite en is atoom voor twee tabbladen.
 - `src/wakeWord.ts`: herkent "Hey Lola". `scripts/start.mjs`: start met één klik.
 - `server/db.ts`: opslag, scorebord, stoelen, manager-verbruik en -pauzes, noodstop. Modellen staan in `DEFAULT_PROVIDERS`.
-- `server/taken.ts`, `server/uitdelen.ts`, `server/toestemming.ts` en `server/lola.ts` (TaakKoppeling): taken uit het gesprek, goedkeuringen, werkmap en het starten van programma's. Alle acties gaan langs `mag(actie)`; vlak voor elk bestand controleert `padBinnenWerkmap` het echte pad met `fs.realpath` en `path.relative`. API: `GET/POST /api/taken`, `POST /api/taken/:id/stop`, `GET /api/programmas`.
+- `server/taken.ts`, `server/uitdelen.ts`, `server/toestemming.ts` en `server/lola.ts` (TaakKoppeling): taken uit het gesprek, goedkeuringen, werkmap en het starten van programma's. Alle acties gaan langs `mag(actie)`; vlak voor elk bestand controleert `padBinnenWerkmap` het echte pad met `fs.realpath` en `path.relative`. API: `GET/POST /api/taken`, `POST /api/taken/:id/stop`, `GET /api/meekijken`, `GET /api/programmas`.
+- `src/meekijken.ts` en `src/components/TakenLijst.tsx`: de rustige workflowlijst en de Lola-antwoorden. De gegevens komen uit `/api/meekijken` en de tabel taken; er wordt niets verzonnen.
 - `data/` blijft op je computer en gaat niet naar GitHub.
 
 ## Regels voor elke AI die meebouwt
