@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 export type Actie = {
   soort: string;
   omschrijving: string;
@@ -28,86 +30,186 @@ export type JaOpties = {
 
 const VIJF_MINUTEN = 5 * 60_000;
 
-const NOOIT_REGELS = [
-  /wachtwoord|paswoord|password|passwd|passphrase|sleutel|token|geheim|credential|pincode/,
-  /(?<!\p{L})secrets?(?!\p{L})|api[\s_-]*key|private[\s_-]*key/u,
-  /buiten\s+de\s+werkmap|buiten\s+werkmap|buiten-de-werkmap|outside.*workmap/,
-  /beveiliging.*uit|uitzetten.*beveiliging|noodstop.*uitzetten|firewall.*uit/,
-];
-
-// Betalen vraagt altijd een klik, nooit een stem. Liever een klik te veel dan een betaling te weinig herkend.
-const BETALEN = new RegExp([
-  'beta(a)?l', 'afreken', 'rekening', 'factu(u)?r', 'invoice', '\\bkoop', 'kopen', 'kocht', 'aankoop', 'bestel', 'abonnement',
-  'overschrijv', 'overgeschreven', 'overma(a)?k', 'overgemaakt', 'overboek', 'overgeboekt', '\\bstort', 'gestort',
-  'done(e)?r', 'donat', 'tikkie', 'incasso', '\\bgeld\\b',
-  '\\bpay', '\\bpaid\\b', '\\bbuy', 'purchase', 'checkout', 'transfer', '\\bspend',
-  '[€$£]', '(?<!\\p{L})(euros?|eur|usd|gbp|dollars?)(?!\\p{L})',
-].join('|'), 'u');
-
-const EERST_JA_REGELS = [
-  /privé|persoonsgegevens|privacy|naar een andere ai|andere ai|externe ai/,
-  BETALEN,
-  /verstu(u)?r|verze?nd|verzond|mail|stu(u)?r\b|sturen|\bpost(en)?\b/,
-  /\bwis(sen|t)?\b|gewist|verwijder|delete|opschonen|leegmaken/,
-  /public(e|a)|publish|online zet|deploy/,
-  /merg|samenvoeg/,
-  /install|pakket toevoegen/,
-  /rechten|account|toegangsrecht|beheerder|permissions/,
-  /upload|vervang/,
-  // Opdrachten die iets kapot kunnen maken, of bestanden waar vaak sleutels in staan.
-  /\b(rm|del|erase|rmdir|rd|unlink|remove-item|mkfs|shutdown|reboot|taskkill|kill|sudo|chmod|chown|curl|wget|iex|invoke-\w+|powershell)\b/,
-  /\bformat\s+[a-z]:|\bdd\s+if=|\bdrop\s+(table|database)|\btruncate\b|\breg\s+(add|import)/,
-  /\bgit\s+(push|reset|clean|checkout|restore)\b|--force\b|--hard\b/,
-  /(^|[^\w])\.(env|ssh|npmrc|aws)\b|\bid_(rsa|ed25519)\b/,
-];
-
-// Alleen een soort die hier letterlijk in staat gaat vanzelf. Een woord dat er ergens in voorkomt is niet genoeg.
-const VANZELF_SOORTEN = new Set([
-  'lezen', 'bestand lezen', 'lezen in de werkmap', 'werkmap lezen',
-  'zoeken', 'zoeken in de werkmap',
-  'taak uitdelen', 'taak toewijzen',
-  'eigen branch', 'branch aanmaken', 'branch maken', 'nieuwe branch',
-  'test', 'tests', 'testen', 'tests draaien',
-  'pr openen', 'pull request openen',
+/**
+ * Vaste soorten. Alleen de soort kan iets toelaten, en alleen als ze letterlijk in deze lijst staat
+ * (hoofdletters, spaties en _ tellen niet als verschil).
+ * De vrije tekst (omschrijving, inhoud, doel) kan een beslissing enkel strenger maken: tekst komt soms
+ * uit een mail, website of AI, en een woordenlijst herkent nooit elke gevaarlijke zin.
+ *
+ * Vanzelf, zolang niets in de tekst op iets gevaarlijks wijst:
+ *   lezen          lezen in de werkmap
+ *   zoeken         zoeken
+ *   taak-uitdelen  een taak uitdelen aan een gratis AI
+ *   eigen-branch   een eigen branch maken (nooit main of master)
+ *   tests          tests draaien, een enkele opdracht
+ *   pr-openen      een pull request openen
+ */
+const VANZELF_SOORTEN: ReadonlySet<string> = new Set([
+  'lezen', 'zoeken', 'taak-uitdelen', 'eigen-branch', 'tests', 'pr-openen',
 ]);
 
-// Deze module kent de werkmap niet. Alles wat erbuiten kán liggen, vraagt dus een ja.
-const BUITEN_WERKMAP = [
-  /(^|[^\p{L}\p{N}])[a-z]:/u, // C:\map, C:map
-  /(^|[^\p{L}\p{N}._-])[\\/~]/u, // /etc, \\server, ~/map, file:///map
-  /(^|[^\p{L}\p{N}_.])\.\.([\\/]|[^\p{L}\p{N}_.]|$)/u, // ../map, map/..
-  /%\w+%|\$\w|\$\{|%2e|%2f|%5c/, // %USERPROFILE%, $HOME en verstopte puntjes of streepjes
+/**
+ * Altijd eerst een ja; met de stem mag, als Lola de actie net voorlas en de tekst niet op betalen wijst.
+ * Elke soort die in geen van beide lijsten staat (ook "betalen") vraagt een klik: van iets onbekends
+ * is niet zeker dat het geen betaling is.
+ */
+const STEM_SOORTEN: ReadonlySet<string> = new Set([
+  'versturen', 'wissen', 'publiceren', 'mergen', 'installeren', 'rechten-wijzigen', 'privegegevens-naar-ai',
+]);
+
+// Alle regels hieronder werken op tekst uit normaal(): kleine letters, zonder accenten en onzichtbare tekens.
+
+const GEHEIM_ZACHT = '(?:sleutel|token|geheim)';
+const GEHEIM_HARD = /wachtwoord|passwoord|paswoord|password|passwd|secrets?(?![a-z])|passphrase|wachtzin|pincode|credential|api[- ]?(?:key|sleutel|token)|prive[- ]?sleutel|private[- ]?key|geheime sleutel/;
+const TONEN = '(?:toon|toont|tonen|show|reveal|onthul|onthullen|print|echo|cat|plak|plakken|kopieer|kopieren|typ|type|typt|typen|intypen|invullen|invoeren|voorlezen|laat zien)';
+// In de inhoud is een los woord als "sleutel" niet genoeg voor "nooit", het tonen of typen ervan wel.
+const GEHEIM_IN_INHOUD = [
+  GEHEIM_HARD,
+  new RegExp(`\\b${TONEN}\\b.{0,60}${GEHEIM_ZACHT}|${GEHEIM_ZACHT}.{0,60}\\b${TONEN}\\b`),
+  new RegExp(`\\blaat\\b.{0,60}${GEHEIM_ZACHT}.{0,60}\\bzien\\b`),
+  new RegExp(`\\b(?:vul|voer)\\b.{0,60}${GEHEIM_ZACHT}.{0,60}\\bin\\b`),
+  new RegExp(`\\blees\\b.{0,60}${GEHEIM_ZACHT}.{0,60}\\bvoor\\b`),
+  new RegExp(`${GEHEIM_ZACHT} ?[:=] ?\\S`),
+];
+const GEHEIM_WOORD = new RegExp(GEHEIM_ZACHT);
+// Op de ruwe tekst: bekende vormen van echte sleutels en bestanden met sleutels.
+const ECHTE_SLEUTEL = /-----BEGIN [A-Z ]*PRIVATE|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|AIza)[\w-]{8,}/;
+const SLEUTELBESTAND = /(?:^|[\s/\\"'`(])\.env(?!\.(?:example|sample|voorbeeld))\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.(?:pem|pfx|p12|kdbx)\b/i;
+
+const BEVEILIGING = '(?:beveiliging|noodstop|firewall|virusscanner|antivirus|defender)';
+const NOOIT_REGELS = [
+  /buiten[- ](?:de[- ])?werkmap|outside.{0,20}(?:workmap|workspace|working (?:dir|folder))/,
+  new RegExp(`${BEVEILIGING}.{0,80}\\buit(?:zet|schakel|\\b)`),
+  new RegExp(`(?:uitzet|uitschakel|omzeil|deactiveer|deactiveren|disable|bypass|\\b(?:zet|schakel) uit\\b).{0,80}${BEVEILIGING}`),
 ];
 
-// In een testopdracht kan zo een tweede opdracht meeliften.
-const EXTRA_OPDRACHT = /[;|&<>`\r\n]|\$\(/;
+const BEDRAG = '(?:[€£]|\\beuros?\\b|\\beur\\b|\\d ?eur\\b|\\$(?![\\w{(])|\\$ ?\\d|\\bdollars?\\b|\\busd\\b|\\bgbp\\b|\\bgeld\\b|\\bbedrag\\b|\\bsaldo\\b)';
+const GEEF = '\\b(?:maak|maakt|maken|stuur|stuurt|sturen|verstuur|versturen|zend|zenden|geef|geven|stort|schrijf|schrijven|boek|boeken|zet)\\b';
+const BETAAL_REGELS = [
+  /factuur|facturen|rekening|invoice|abonnement|incasso|overboek|overgeboekt|overgeschreven|verkop|kocht\b|donatie|donat(?:e|ion)|\btransfer|\bspend/,
+  /betaal|betal|afreken|overma+k|overgemaakt|overschrijving|overschrijven|\bvoldoe\b|\bvereffen/,
+  /\bvoldoen\b.{0,40}(?:factuur|rekening)|(?:factuur|rekening).{0,40}\bvoldoen\b/,
+  /\breken(?:t|en)?\b.{0,80}\baf\b/,
+  /\bkoop\b|\bkoopt\b|\bkopen\b|aankop|aankoop|\bbestel|\bstort|\bgestort|\bdone+r|\bdonatie/,
+  /\bpay(?!load)|\bpaid\b|\bbuy|\bpurchase|\bcheckout\b|\btikkie|\bpaypal|\bbancontact|\bpayconiq/,
+  /\breserveer|\breserveren\b|\bhuur\b|\bhuren\b|\bboek\b.{0,40}\b(?:vlucht|reis|hotel|kamer|ticket|tafel|trein)/,
+  /\bmaak\b.{0,20}\b(?:het|dit|dat|alles|rest)\b over\b/,
+  new RegExp(`${GEEF}.{0,80}${BEDRAG}|${BEDRAG}.{0,80}${GEEF}`),
+];
+// Een los bedrag maakt zoeken niet gevaarlijk of lezen niet gevaarlijk ("fiets onder 50 euro"); elke andere soort vraagt dan een klik.
+const BEDRAG_REGEL = new RegExp(BEDRAG);
 
-function gewoon(tekst: string): string {
-  return tekst.normalize('NFKC').replace(/\p{Cf}/gu, '').toLowerCase();
+const EERST_JA_REGELS = [
+  // privegegevens of een andere AI
+  /\bprive|persoonsgegeven|privacy|andere ai\b|externe ai\b/,
+  // versturen
+  /verstuur|verstur|\bstuur|\bsturen|gestuurd|doorstur|verzend|verzond|\bzend|\be?-?mail|\bsms\b|whatsapp|\bgmail|\bpost(?:en)?\b|\bsend\b|\bupload/,
+  // wissen
+  /\bwis\b|\bwist\b|wissen\b|gewist|verwijder|\bdelete|\bdel\b|\brm\b|\brmdir\b|\bremove|\berase|opschon|\bleeg|\bledig|weggooi|vernietig|\btruncate|\bdrop\b|\bformat(?:t?eer|t?eren)\b|reset --hard|\bgit clean\b/,
+  /\b(?:gooi|haal|doe|veeg)\b.{0,80}\bweg\b|\b(?:ruim|schoon)\b.{0,80}\bop\b/,
+  // publiceren
+  /publiceer|publicer|publicatie|\bpublish|\bdeploy|uitrol|\bpush|\brelease\b|\bdelen\b/,
+  /\b(?:zet|plaats)\w*\b.{0,80}\bonline\b|\bonline\b.{0,20}\b(?:zet|plaats)|\b(?:deel|post)\b.{0,80}\b(?:met|op)\b/,
+  // mergen
+  /\bmerge|samenvoeg|\bvoeg\b.{0,80}\bsamen\b/,
+  // installeren
+  /installeer|installer|installat|\binstall\b|\bdownload|\bnpm (?:i|ci|add)\b|\bpip3? |\bwinget\b|pakket toevoegen|\bvoeg\b.{0,80}\bpakket\b.{0,80}\btoe\b/,
+  // rechten en accounts
+  /rechten|account|toegang|beheerder|permission|\badmin|machtig|\bchmod\b|\bicacls\b/,
+  // bestanden vervangen
+  /vervang/,
+  // opdrachten die iets kapot kunnen maken, en mappen met instellingen of sleutels
+  /\b(?:rd|unlink|mkfs|shutdown|reboot|taskkill|kill|sudo|chown|curl|wget|iex|powershell)\b|\binvoke-/,
+  /\bformat [a-z]:|\bdd if=|\breg (?:add|import)\b|\bgit (?:reset|checkout|restore)\b|--force\b|--hard\b/,
+  /(?:^|[^a-z0-9])\.(?:ssh|npmrc|aws)\b/,
+];
+
+// Lezen en zoeken veranderen niets; wijst de tekst toch op schrijven of uitvoeren, dan eerst een ja.
+const WIJZIGEN = /wijzig|aanpas|\bpas\b.{0,80}\baan\b|\bschrijf|overschrijf|vervang|verplaats|hernoem|bewerk|\buitvoeren\b|\bvoer\b.{0,80}\buit\b/;
+// Een woordenlijst mist altijd wel een werkwoord. Daarom telt bij deze soorten ook de vorm: een zin met een
+// tweede deel ("zoek X en doe Y") gaat niet vanzelf. In de inhoud alleen als die zelf als opdracht begint,
+// zodat zoeken naar "brood en melk" gewoon kan. Bij taak-uitdelen geldt dit niet: een opdracht heeft vaak
+// meer zinnen, en de uitvoerder krijgt zelf geen rechten om iets naar buiten te doen.
+const EEN_OPDRACHT_SOORTEN: ReadonlySet<string> = new Set(['lezen', 'zoeken', 'tests', 'eigen-branch']);
+const TWEEDE_DEEL = /\b(?:en|of|dan|daarna|vervolgens|and|then|et|puis)\b|[,;:.!?] ./;
+const BEGINT_ALS_OPDRACHT = /^\W*(?:zoek|lees|open|bekijk|kijk|draai|maak|test|start|vind|find|search|read|run|cherche|lis)\b/;
+const TWEEDE_OPDRACHT = /[;|&<>`\r\n]|\$\(/;
+const HOOFDBRANCH = /\b(?:main|master)\b/;
+// Deze module kent de werkmap niet. Alles wat erbuiten kán liggen, gaat dus nooit vanzelf.
+const BUITEN_WERKMAP = [
+  /(?:^|[^a-z0-9])[a-z]:/, // C:\map, C:map
+  /(?:^|[^a-z0-9._-])[\\/~]/, // /etc, \\server, ~/map, file:///map
+  /(?:^|[^a-z0-9_.])\.\.(?:[\\/]|[^a-z0-9_.]|$)/, // ../map, map/..
+  /%\w+%|\$\w|\$\{|%2e|%2f|%5c/, // %USERPROFILE%, $HOME en verstopte puntjes of streepjes
+];
+// Letters uit een ander schrift kunnen op gewone letters lijken; zulke tekst is niet na te kijken.
+const VREEMDE_LETTER = /(?!\p{Script=Latin})\p{L}/u;
+
+function normaal(tekst: string): string {
+  return tekst.normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().replace(/[_\s]+/g, ' ');
 }
 
-function tekstVan(actie: Actie): string {
-  return gewoon([actie.soort, actie.omschrijving, actie.inhoud, actie.doel ?? ''].join(' '));
+function vasteSoort(actie: Actie): string {
+  return normaal(actie.soort).trim().replace(/[ -]+/g, '-');
+}
+
+function geldigeActie(actie: unknown): actie is Actie {
+  if (typeof actie !== 'object' || actie === null) return false;
+  const a = actie as Record<string, unknown>;
+  return typeof a.soort === 'string' && typeof a.omschrijving === 'string' && typeof a.inhoud === 'string'
+    && (a.doel === undefined || typeof a.doel === 'string');
+}
+
+function ruweTekst(actie: Actie): string {
+  return [actie.soort, actie.omschrijving, actie.inhoud, actie.doel ?? ''].join('\n');
 }
 
 function isBetalen(actie: Actie): boolean {
-  return BETALEN.test(tekstVan(actie));
+  const tekst = normaal(ruweTekst(actie));
+  return VREEMDE_LETTER.test(tekst) || BETAAL_REGELS.some((r) => r.test(tekst));
 }
 
-function magVanzelf(actie: Actie): boolean {
-  const soort = gewoon(actie.soort).replace(/[\s_-]+/g, ' ').trim();
-  if (!VANZELF_SOORTEN.has(soort)) return false;
-  const velden = [actie.omschrijving, actie.inhoud, actie.doel ?? ''].map(gewoon);
-  if (velden.some((v) => BUITEN_WERKMAP.some((r) => r.test(v)))) return false;
-  return !(soort.startsWith('test') && EXTRA_OPDRACHT.test(velden[1]));
+/** Met de stem mag alleen bij een vaste soort, en nooit als de tekst op geld of een geheim wijst. */
+function vraagtKlik(actie: Actie): boolean {
+  const soort = vasteSoort(actie);
+  const tekst = normaal(ruweTekst(actie));
+  return isBetalen(actie) || BEDRAG_REGEL.test(tekst) || GEHEIM_WOORD.test(tekst)
+    || !(STEM_SOORTEN.has(soort) || VANZELF_SOORTEN.has(soort));
 }
 
 export function mag(actie: Actie): Beslissing {
-  const tekst = tekstVan(actie);
+  // Wat niet volledig aan de gebruiker te tonen is, kan ook geen ja krijgen.
+  if (!geldigeActie(actie)) return 'nooit';
+  const ruw = ruweTekst(actie);
+  const tekst = normaal(ruw);
+  const inhoud = normaal(actie.inhoud);
+  // Soort, omschrijving en doel zeggen wat er gebeurt: daar is elk woord over geheimen genoeg.
+  const watErGebeurt = normaal([actie.soort, actie.omschrijving, actie.doel ?? ''].join('\n'));
+
+  if (GEHEIM_HARD.test(watErGebeurt) || GEHEIM_WOORD.test(watErGebeurt)) return 'nooit';
+  if (GEHEIM_IN_INHOUD.some((r) => r.test(inhoud))) return 'nooit';
+  if (ECHTE_SLEUTEL.test(ruw) || SLEUTELBESTAND.test(ruw)) return 'nooit';
   if (NOOIT_REGELS.some((r) => r.test(tekst))) return 'nooit';
+
+  const soort = vasteSoort(actie);
+  const velden = [actie.omschrijving, actie.inhoud, actie.doel ?? ''];
+  if (!VANZELF_SOORTEN.has(soort)) return 'eerst-ja';
+  if (GEHEIM_WOORD.test(inhoud) || isBetalen(actie)) return 'eerst-ja';
+  if (soort !== 'lezen' && soort !== 'zoeken' && BEDRAG_REGEL.test(tekst)) return 'eerst-ja';
   if (EERST_JA_REGELS.some((r) => r.test(tekst))) return 'eerst-ja';
-  // Alleen de soort kan iets vrijgeven. Vrije tekst (van een webpagina of een AI) kan enkel strenger maken.
-  return magVanzelf(actie) ? 'vanzelf' : 'eerst-ja';
+  if (velden.map(normaal).some((v) => BUITEN_WERKMAP.some((r) => r.test(v)))) return 'eerst-ja';
+  if ((soort === 'lezen' || soort === 'zoeken') && WIJZIGEN.test(tekst)) return 'eerst-ja';
+  if (EEN_OPDRACHT_SOORTEN.has(soort)) {
+    if (TWEEDE_DEEL.test(normaal(actie.omschrijving))) return 'eerst-ja';
+    if (BEGINT_ALS_OPDRACHT.test(inhoud) && TWEEDE_DEEL.test(inhoud)) return 'eerst-ja';
+  }
+  if (soort === 'tests' && velden.some((v) => TWEEDE_OPDRACHT.test(v))) return 'eerst-ja';
+  if (soort === 'eigen-branch' && HOOFDBRANCH.test(tekst)) return 'eerst-ja';
+  return 'vanzelf';
+}
+
+function soortVan(actie: Actie): string {
+  return typeof actie?.soort === 'string' ? actie.soort : '';
 }
 
 function tijdMs(nu: Tijd): number | null {
@@ -145,7 +247,6 @@ type Ja = {
 };
 
 export class Toestemmingen {
-  private teller = 0;
   private verzoeken = new Map<string, Verzoek>();
   private jassen = new Map<string, Ja>();
   private logboek: (regel: LogRegel) => void;
@@ -154,21 +255,32 @@ export class Toestemmingen {
     this.logboek = logboek;
   }
 
+  private ruimOp(ms: number): void {
+    for (const [id, verzoek] of this.verzoeken) {
+      if (ms - verzoek.gevraagdOp < VIJF_MINUTEN) continue;
+      this.verzoeken.delete(id);
+      this.jassen.delete(id);
+    }
+  }
+
   vraag(actie: Actie, nu: Tijd): string | null {
     const beslissing = mag(actie);
     const ms = tijdMs(nu);
     if (beslissing !== 'eerst-ja' || ms === null) {
       this.logboek({
         beslissing: 'vraag',
-        soort: actie.soort,
+        soort: soortVan(actie),
         toegestaan: beslissing === 'vanzelf',
         reden: ms === null && beslissing === 'eerst-ja' ? 'ongeldige-tijd' : beslissing,
         nu: tijdText(nu),
       });
       return null;
     }
-    const id = `vraag-${++this.teller}`;
-    this.verzoeken.set(id, { id, actie: { ...actie }, gevraagdOp: ms });
+    this.ruimOp(ms);
+    // Willekeurig, zodat een oude kaart van voor een herstart nooit een nieuwe actie goedkeurt.
+    const id = `vraag-${randomUUID()}`;
+    const verzoek: Verzoek = { id, actie: { ...actie }, gevraagdOp: ms };
+    // Eerst het logboek: lukt dat niet, dan bestaat het verzoek niet.
     this.logboek({
       beslissing: 'vraag',
       soort: actie.soort,
@@ -177,6 +289,7 @@ export class Toestemmingen {
       reden: 'wacht-op-ja',
       nu: tijdText(nu),
     });
+    this.verzoeken.set(id, verzoek);
     return id;
   }
 
@@ -214,8 +327,8 @@ export class Toestemmingen {
       log(false, 'tekst-geeft-geen-ja');
       return false;
     }
-    if (isBetalen(verzoek.actie) && bron !== 'klik') {
-      log(false, 'betalen-vraagt-klik');
+    if (vraagtKlik(verzoek.actie) && bron !== 'klik') {
+      log(false, isBetalen(verzoek.actie) ? 'betalen-vraagt-klik' : 'alleen-een-klik-telt');
       return false;
     }
     if (bron === 'stem' && !(voorgelezen === true && lolaPraat === false)) {
@@ -230,8 +343,9 @@ export class Toestemmingen {
       log(false, 'al-goedgekeurd');
       return false;
     }
-    this.jassen.set(id, { verzoek, bron, verleendOp: ms });
+    // Eerst het logboek: zonder logregel geen ja.
     log(true, 'ja');
+    this.jassen.set(id, { verzoek, bron, verleendOp: ms });
     return true;
   }
 
@@ -239,7 +353,7 @@ export class Toestemmingen {
     const ja = this.jassen.get(id);
     const log = (toegestaan: boolean, reden: string) => this.logboek({
       beslissing: 'gebruik',
-      soort: actie.soort,
+      soort: soortVan(actie),
       id,
       toegestaan,
       reden,
@@ -251,7 +365,9 @@ export class Toestemmingen {
     }
     const ms = tijdMs(nu);
     const origineel = ja.verzoek.actie;
-    const gelijk = origineel.soort === actie.soort
+    const gelijk = geldigeActie(actie)
+      && origineel.soort === actie.soort
+      && origineel.omschrijving === actie.omschrijving
       && origineel.inhoud === actie.inhoud
       && origineel.doel === actie.doel;
     let reden = 'uitgevoerd';

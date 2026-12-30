@@ -220,7 +220,14 @@ test('valt het plan uit, dan valt de gratis AI in voor het plan en blijft Claude
   assert.equal(fs.readFileSync(path.join(fake, 'calls.log'), 'utf8').trim(), 'plan\ncontrole');
 });
 
+/** De server telt per UTC-dag met de echte klok. Begin niet vlak voor middernacht, anders telt de test twee dagen. */
+async function nietVlakVoorMiddernacht(margeMs = 30_000) {
+  const over = 86_400_000 - (Date.now() % 86_400_000);
+  if (over <= margeMs) await new Promise((ok) => setTimeout(ok, over + 50));
+}
+
 test('twee tabbladen tegelijk halen de dagmaximum niet en de teller blijft kloppen', async () => {
+  await nietVlakVoorMiddernacht();
   const { lola, fake } = await lolaMetClaude('ok', 2);
   const [eerste, tweede] = await Promise.all([
     chatOk(await lola.post('/api/chat', { prompt: 'Maak een stappenplan voor een tuin', forceMode: 'big_work' }), lola.log),
