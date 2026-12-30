@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export type Actie = {
   soort: string;
@@ -29,6 +31,43 @@ export type JaOpties = {
 };
 
 const VIJF_MINUTEN = 5 * 60_000;
+
+function echtPad(pad: string): string | null {
+  let huidig = pad;
+  for (let i = 0; i < 32; i++) {
+    try {
+      return fs.realpathSync(huidig);
+    } catch {
+      const boven = path.dirname(huidig);
+      if (boven === huidig) return null;
+      huidig = boven;
+    }
+  }
+  return null;
+}
+
+export function echtPadBinnenWerkmap(pad: string, werkmap: string): string | null {
+  if (typeof pad !== 'string' || typeof werkmap !== 'string') return null;
+  if (!pad.trim() || path.isAbsolute(pad) || /^[A-Za-z]:/.test(pad) || pad.startsWith('~')) return null;
+  if (pad.split(/[\\/]/).includes('..')) return null;
+  let werkEcht: string;
+  try {
+    werkEcht = fs.realpathSync(werkmap);
+  } catch {
+    return null;
+  }
+  const doel = echtPad(path.resolve(werkEcht, pad));
+  if (!doel) return null;
+  const relatief = path.relative(werkEcht, doel);
+  if (relatief !== '' && (relatief === '..' || relatief.startsWith('..' + path.sep) || path.isAbsolute(relatief))) {
+    return null;
+  }
+  return doel;
+}
+
+export function padBinnenWerkmap(pad: string, werkmap: string): boolean {
+  return echtPadBinnenWerkmap(pad, werkmap) !== null;
+}
 
 /**
  * Vaste soorten. Alleen de soort kan iets toelaten, en alleen als ze letterlijk in deze lijst staat

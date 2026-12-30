@@ -29,6 +29,7 @@ import type {
   ProviderUsage,
   RouteType,
   SessionSummary,
+  Taak,
   TaskRecord,
   WorkflowStep,
 } from './types';
@@ -78,6 +79,8 @@ const DEFAULT_LOCAL_SETTINGS: LolaSettings = {
   activeProject: 'Persoonlijk',
   projects: ['Persoonlijk', 'Sollicitaties', 'Huis & Admin'],
   skills: [],
+  werkmap: null,
+  programmas: [],
 };
 
 export default function App() {
@@ -109,6 +112,7 @@ export default function App() {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [lolaTaken, setLolaTaken] = useState<Taak[]>([]);
 
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -160,7 +164,7 @@ export default function App() {
   // ── Data fetching ──
   const refreshAll = useCallback(async (sessionIdOverride?: string) => {
     try {
-      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes] = await Promise.all([
+      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes, takenRes] = await Promise.all([
         fetch('/api/status'),
         fetch('/api/sessions'),
         fetch('/api/activity'),
@@ -168,6 +172,7 @@ export default function App() {
         fetch('/api/providers'),
         fetch('/api/citrep'),
         fetch('/api/memory'),
+        fetch('/api/taken'),
       ]);
 
       if (statusRes.ok) {
@@ -211,6 +216,10 @@ export default function App() {
       if (memRes.ok) {
         const mm = await memRes.json();
         setMemories(mm.memory || []);
+      }
+      if (takenRes.ok) {
+        const td = await takenRes.json();
+        setLolaTaken(td.taken || []);
       }
     } catch {
       // Keep UI resilient
@@ -340,10 +349,11 @@ export default function App() {
         }
 
         // Refresh approvals, managers & providers quietly
-        const [apprRes, provRes, sessRes] = await Promise.all([
+        const [apprRes, provRes, sessRes, takenRes] = await Promise.all([
           fetch('/api/approvals'),
           fetch('/api/providers'),
           fetch('/api/sessions'),
+          fetch('/api/taken'),
         ]);
         if (apprRes.ok) {
           const ap = await apprRes.json();
@@ -358,6 +368,10 @@ export default function App() {
         if (sessRes.ok) {
           const sd = await sessRes.json();
           setSessions(sd.sessions || []);
+        }
+        if (takenRes.ok) {
+          const td = await takenRes.json();
+          setLolaTaken(td.taken || []);
         }
       } catch (err) {
         if ((err as Error).name === 'AbortError') {
@@ -608,9 +622,10 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setApprovals(data.approvals || []);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.bericht) setVoiceNotice(data.bericht);
+          setApprovals(data.approvals || []);
         if (data.tasks) setTasks(data.tasks);
         const apprRes = await fetch('/api/approvals');
         if (apprRes.ok) {
@@ -683,6 +698,14 @@ export default function App() {
     setSessions(remaining);
     if (activeSessionId === id && remaining[0]) {
       handleSelectSession(remaining[0].id);
+    }
+  };
+
+  const handleStopTaak = async (id: string) => {
+    const res = await fetch(`/api/taken/${encodeURIComponent(id)}/stop`, { method: 'POST' });
+    if (res.ok) {
+      const td = await (await fetch('/api/taken')).json();
+      setLolaTaken(td.taken || []);
     }
   };
 
@@ -1317,6 +1340,8 @@ export default function App() {
               stemMelding={browserStemmen.length > 0 ? stemKeuze.melding : null}
               onKiesStem={(id) => handleUpdateSettings({ voiceId: id })}
               onLuisterStem={(id) => speakText('Hallo, ik ben Lola. Zo klinkt deze stem.', id)}
+              taken={lolaTaken}
+              onStopTaak={handleStopTaak}
             />
           </div>
         )}

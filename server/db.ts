@@ -10,6 +10,7 @@ import type {
   JuryEvaluator,
   LolaSettings,
   ManagerInstelling,
+  ProgrammaInstelling,
   ManagerInstellingen,
   ManagerSeatStatus,
   MemoryItem,
@@ -184,6 +185,11 @@ db.exec(`
   );
 `);
 
+export const STANDAARD_PROGRAMMAS: ProgrammaInstelling[] = [
+  { id: 'kilo', naam: 'Kilo', commando: 'kilo', model: 'free', aan: false },
+  { id: 'opencode', naam: 'OpenCode', commando: 'opencode', model: 'free', aan: false },
+];
+
 export const DEFAULT_SETTINGS: LolaSettings = {
   theme: 'lola',
   reducedMotion: false,
@@ -224,6 +230,8 @@ export const DEFAULT_SETTINGS: LolaSettings = {
     },
   ],
   managerInstelling: { enabled: false, dagMaximum: 10 },
+  werkmap: null,
+  programmas: STANDAARD_PROGRAMMAS.map((p) => ({ ...p })),
 };
 
 function nowIso(): string {
@@ -437,6 +445,26 @@ export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
       enabled: partial.managerInstelling.enabled ?? bestaand.enabled,
       dagMaximum: normaliseerMaximum(partial.managerInstelling.dagMaximum ?? bestaand.dagMaximum),
     };
+  }
+  if ('werkmap' in partial) {
+    const pad = partial.werkmap;
+    merged.werkmap = typeof pad === 'string' && pad.trim() ? path.resolve(pad.trim()) : null;
+  }
+  if ('programmas' in partial) {
+    const lijst = Array.isArray(partial.programmas) ? partial.programmas : [];
+    merged.programmas = STANDAARD_PROGRAMMAS.map((standaard) => {
+      const gevonden = lijst.find((p) => p && p.id === standaard.id);
+      return {
+        ...standaard,
+        commando: typeof gevonden?.commando === 'string' && gevonden.commando.trim()
+          ? gevonden.commando.trim().slice(0, 300)
+          : standaard.commando,
+        model: typeof gevonden?.model === 'string' && gevonden.model.trim()
+          ? gevonden.model.trim().slice(0, 100)
+          : standaard.model,
+        aan: gevonden?.aan === true,
+      };
+    });
   }
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(merged));
   appendAudit('settings_update', 'gebruiker', 'OK', `Instellingen bijgewerkt: ${Object.keys(partial).join(', ')}`);

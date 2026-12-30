@@ -185,6 +185,36 @@ export interface CitrepResponse {
   sitrep: SitrepEntry[];
 }
 
+export interface ProgrammaInstelling {
+  id: string;
+  naam: string;
+  commando: string;
+  model: string;
+  aan: boolean;
+  gevonden?: boolean;
+}
+
+export type TaakStand =
+  | 'klaargezet'
+  | 'wacht-op-ja'
+  | 'bezig'
+  | 'nakijken'
+  | 'klaar'
+  | 'mislukt'
+  | 'gestopt';
+
+export interface Taak {
+  id: string;
+  opdracht: string;
+  uitvoerder: string | null;
+  nakijker: string | null;
+  stand: TaakStand;
+  pogingen: number;
+  gemaakt: string;
+  gewijzigd: string;
+  bewijs: string | null;
+}
+
 export interface LolaSettings {
   theme: string;
   reducedMotion: boolean;
@@ -200,6 +230,8 @@ export interface LolaSettings {
   projects: string[];
   skills: Array<{ id: string; name: string; description: string; enabled: boolean }>;
   managerInstelling?: ManagerInstelling;
+  werkmap: string | null;
+  programmas: ProgrammaInstelling[];
 }
 
 export interface StatusResponse {
