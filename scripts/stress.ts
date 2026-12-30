@@ -15,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { maakProgramma } from '../server/programma.ts';
 import { mag, Toestemmingen } from '../server/toestemming.ts';
 import { matchWake } from '../src/wakeWord.ts';
+import { extraProeven } from './stress-extra.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSX = path.join(ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -22,7 +23,7 @@ const kinderen: ChildProcess[] = [];
 
 export interface Uitslag { proef: string; verwacht: string; gemeten: string; geslaagd: boolean }
 
-type Antwoord = (model: string, system: string) => { status?: number; text?: string; wachtMs?: number };
+type Antwoord = (model: string, system: string) => { status?: number; text?: string; wachtMs?: number; verbreek?: boolean; retryAfter?: number };
 
 export async function nepAi(antwoord: Antwoord) {
   let vragen = 0;
@@ -34,7 +35,8 @@ export async function nepAi(antwoord: Antwoord) {
       const data = JSON.parse(body || '{}');
       const r = antwoord(String(data.model ?? ''), String(data.messages?.[0]?.content ?? ''));
       setTimeout(() => {
-        res.writeHead(r.status ?? 200, { 'Content-Type': 'application/json' });
+        if (r.verbreek) return void req.socket.destroy();
+        res.writeHead(r.status ?? 200, { 'Content-Type': 'application/json', ...(r.retryAfter ? { 'Retry-After': String(r.retryAfter) } : {}) });
         res.end(JSON.stringify({ choices: [{ message: { content: r.text ?? '' } }] }));
       }, r.wachtMs ?? 0);
     });
@@ -52,19 +54,19 @@ export async function vrijePoort(): Promise<number> {
   return port;
 }
 
-const nieuweMap = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lola-stress-'));
+export const nieuweMap = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lola-stress-'));
 
-interface Lola { kind: ChildProcess; base: string; log: () => string; map: string; port: number }
+export interface Lola { kind: ChildProcess; base: string; log: () => string; map: string; port: number }
 
-export async function startLola(o: { aiUrl?: string; map?: string; port?: number; wachtMs?: number } = {}): Promise<Lola> {
+export async function startLola(o: { aiUrl?: string; map?: string; port?: number; wachtMs?: number; preload?: string; env?: Record<string, string> } = {}): Promise<Lola> {
   const port = o.port ?? (await vrijePoort());
   const map = o.map ?? nieuweMap();
   const sleutels = o.aiUrl
     ? { GROQ_API_KEY: 'nep', OPENROUTER_API_KEY: 'nep', GROQ_BASE_URL: o.aiUrl, OPENROUTER_BASE_URL: o.aiUrl }
     : { GROQ_API_KEY: '', OPENROUTER_API_KEY: '' };
-  const kind = spawn(process.execPath, ['--import', 'tsx', 'server.ts', '--productie'], {
+  const kind = spawn(process.execPath, ['--import', 'tsx', ...(o.preload ? ['--import', o.preload] : []), 'server.ts', '--productie'], {
     cwd: ROOT,
-    env: { ...process.env, GEMINI_API_KEY: '', HOST: '', DISABLE_HMR: '', PORT: String(port), LOLA_DATA_DIR: map, ...sleutels },
+    env: { ...process.env, GEMINI_API_KEY: '', HOST: '', DISABLE_HMR: '', PORT: String(port), LOLA_DATA_DIR: map, ...sleutels, ...o.env },
   });
   kinderen.push(kind);
   let log = '';
@@ -78,16 +80,16 @@ export async function startLola(o: { aiUrl?: string; map?: string; port?: number
   return { kind, base: `http://127.0.0.1:${port}`, log: () => log, map, port };
 }
 
-async function chat(l: Lola, prompt: string, sessionId?: string) {
+export async function chat(l: Lola, prompt: string, sessionId?: string, forceMode = 'simple') {
   const res = await fetch(l.base + '/api/chat', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, sessionId, forceMode: 'simple' }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, sessionId, forceMode }),
   });
   return { status: res.status, data: (await res.json()) as any };
 }
 
-const leeft = async (l: Lola) => (await fetch(l.base + '/api/status').catch(() => null))?.ok === true;
+export const leeft = async (l: Lola) => (await fetch(l.base + '/api/status').catch(() => null))?.ok === true;
 
-function rssMb(pid: number | undefined): number | null {
+export function rssMb(pid: number | undefined): number | null {
   try {
     if (process.platform === 'win32') {
       const uit = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${Number(pid)}).WorkingSet64`]);
@@ -98,7 +100,7 @@ function rssMb(pid: number | undefined): number | null {
   } catch { return null; }
 }
 
-function stop(l: Lola, sein: NodeJS.Signals = 'SIGTERM') {
+export function stop(l: Lola, sein: NodeJS.Signals = 'SIGTERM') {
   return new Promise<void>((ok) => {
     if (l.kind.exitCode !== null) return ok();
     l.kind.once('exit', () => ok());
@@ -299,6 +301,8 @@ export const proeven: Record<string, Proef> = {
   },
 
 };
+
+Object.assign(proeven, extraProeven);
 
 export function tabel(u: Uitslag[]): string {
   const rij = (c: string[]) => `| ${c.join(' | ')} |`;

@@ -21,6 +21,9 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Stresstest (nagemaakte AI's, gratis)
+        run: npm run stress
+        timeout-minutes: 10
       - name: Starten met één klik, in een map met spaties
         if: runner.os == 'Windows'
         shell: pwsh

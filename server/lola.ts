@@ -1127,6 +1127,14 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
     }
   }
 
+  // Ging de noodstop aan terwijl er gewerkt werd, dan komt er geen antwoord en geen kaart.
+  if (isKillSwitchActive()) {
+    if (pendingApprovalId) {
+      db.prepare("UPDATE approvals SET status = 'rejected', decided_at = ? WHERE id = ?").run(nowIso(), pendingApprovalId);
+    }
+    throw new Error('NOODSTOP is actief. De lopende vraag is gestopt.');
+  }
+
   steps.push({
     id: `step-ans-${Date.now()}`,
     column: 'Antwoord',
