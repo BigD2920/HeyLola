@@ -158,6 +158,8 @@ async function startServer() {
   const HOST = process.env.HOST || (inAiStudio ? '0.0.0.0' : '127.0.0.1');
   const localOnly = HOST === '127.0.0.1' || HOST === 'localhost';
 
+  if (!localOnly) appsKoppeling.vergrendel();
+
   // Een andere website in je browser mag Lola niet bedienen.
   app.use('/api', (req, res, next) => {
     const host = req.headers.host || '';
@@ -384,6 +386,10 @@ async function startServer() {
         taak: taakBesluit.taak,
         bericht: taakBesluit.bericht,
       });
+    }
+    const appRij = db.prepare('SELECT tool_name FROM approvals WHERE id = ?').get(id) as { tool_name: string } | undefined;
+    if (decision === 'approved' && appRij?.tool_name.startsWith('app-') && isKillSwitchActive()) {
+      return res.status(409).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.', approvals: getApprovals() });
     }
     const appBesluit = appsKoppeling.goedkeur(id, decision);
     if (appBesluit.behandeld) {

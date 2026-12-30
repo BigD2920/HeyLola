@@ -364,3 +364,35 @@ test('wijzigen vraagt eerst een ja en werkt pas na Goed', () => {
   assert.equal(gewijzigd?.naam, 'Nieuw');
   assert.equal(gewijzigd?.versie, '2.0');
 });
+
+test('nee is definitief: een latere klik op Goed voegt niets toe', () => {
+  const db = new DatabaseSync(':memory:');
+  const koppeling = new AppsKoppeling({ db, log: () => {} });
+  const besluit = koppeling.vraagToevoegen({ naam: 'Toch niet', soort: 'pagina', adres: 'https://voorbeeld.be' });
+  assert.equal(besluit.soort, 'wacht-op-ja');
+  if (besluit.soort !== 'wacht-op-ja') return;
+  koppeling.goedkeur(besluit.approvalId, 'rejected');
+  assert.equal(koppeling.goedkeur(besluit.approvalId, 'approved').ok, false);
+  assert.equal(koppeling.lijst().length, 0);
+});
+
+test('onveilige .cmd-tekst, netwerkpad en relatief pad worden geweigerd; argumenten staan op de kaart', () => {
+  const db = new DatabaseSync(':memory:');
+  const koppeling = new AppsKoppeling({ db, log: () => {} });
+  const vraag = (adres: string, argumenten: string[] = []) =>
+    koppeling.vraagToevoegen({ naam: 'X', soort: 'programma', adres, argumenten }).soort;
+  assert.equal(vraag('C:\\map\\a.cmd', ['x & del y']), 'ongeldig');
+  assert.equal(vraag('C:\\map&calc\\a.cmd'), 'ongeldig');
+  assert.equal(vraag('\\\\server\\deel\\a.exe'), 'ongeldig');
+  assert.equal(vraag('a.exe'), 'ongeldig');
+  assert.equal(vraag('C:\\map\\a.exe', ['--verwijder']), 'wacht-op-ja');
+  const kaart = db.prepare('SELECT description FROM approvals').get() as { description: string };
+  assert.match(kaart.description, /--verwijder/);
+});
+
+test('vergrendeld (van buitenaf bereikbaar): niets toevoegen', () => {
+  const db = new DatabaseSync(':memory:');
+  const koppeling = new AppsKoppeling({ db, log: () => {} });
+  koppeling.vergrendel();
+  assert.equal(koppeling.vraagToevoegen({ naam: 'X', soort: 'pagina', adres: 'https://voorbeeld.be' }).soort, 'nooit');
+});
