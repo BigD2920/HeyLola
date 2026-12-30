@@ -158,7 +158,8 @@ async function startServer() {
   const HOST = process.env.HOST || (inAiStudio ? '0.0.0.0' : '127.0.0.1');
   const localOnly = HOST === '127.0.0.1' || HOST === 'localhost';
 
-  if (!localOnly) appsKoppeling.vergrendel();
+  // In AI Studio staat de controle op de herkomst uit, dus daar ook geen apps.
+  if (!localOnly || inAiStudio) appsKoppeling.vergrendel();
 
   // Een andere website in je browser mag Lola niet bedienen.
   app.use('/api', (req, res, next) => {

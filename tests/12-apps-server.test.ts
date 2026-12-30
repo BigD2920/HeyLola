@@ -30,7 +30,7 @@ async function vrijePoort(): Promise<number> {
   return port;
 }
 
-async function startServer(dataDir: string) {
+async function startServer(dataDir: string, extra: Record<string, string> = {}) {
   const port = await vrijePoort();
   const child = spawn(process.execPath, [TSX, 'server.ts', '--productie'], {
     cwd: ROOT,
@@ -44,6 +44,7 @@ async function startServer(dataDir: string) {
       OPENROUTER_API_KEY: '',
       NODE_OPTIONS: '',
       NODE_TEST_CONTEXT: '',
+      ...extra,
     },
   });
   processen.push(child);
@@ -139,4 +140,12 @@ test('via de echte server: app toevoegen na klik, starten, tweede klik en gespre
   const onbekendGesprek = await lola.post('/api/chat', { prompt: 'Start OnbekendeApp' });
   assert.equal(onbekendGesprek.status, 200, JSON.stringify(onbekendGesprek.data));
   assert.match(onbekendGesprek.data.assistantMessage.content, /ken geen app/i);
+});
+
+test('AI Studio-stand: apps zijn vergrendeld, ook op een lokaal adres', { timeout: 30_000 }, async () => {
+  const basis = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-12-studio-'));
+  mappen.push(basis);
+  const lola = await startServer(path.join(basis, 'data'), { DISABLE_HMR: 'true' });
+  const uit = await lola.post('/api/apps', { naam: 'X', soort: 'pagina', adres: 'https://voorbeeld.be' });
+  assert.equal(uit.status, 400);
 });

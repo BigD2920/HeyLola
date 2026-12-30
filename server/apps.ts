@@ -102,7 +102,9 @@ export function isToegestaanProgrammaPad(adres: string): boolean {
 export function isLokaalVolledigPad(adres: string): boolean {
   const waarde = String(adres ?? '').trim();
   if (/^[\\/]{2}/.test(waarde)) return false;
-  return /^[A-Za-z]:[\\/]/.test(waarde) || path.posix.isAbsolute(waarde);
+  if (/^[A-Za-z]:[\\/]/.test(waarde)) return true;
+  // Op Windows is /map afhankelijk van de huidige schijf, dus daar is een schijfletter verplicht.
+  return process.platform !== 'win32' && path.posix.isAbsolute(waarde);
 }
 
 /** cmd.exe leest een .cmd-pad en de argumenten als opdrachttekst: deze tekens zijn daar gevaarlijk. */
