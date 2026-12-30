@@ -28,6 +28,7 @@ import { maakAntwoord, maakMeekijkenLijst, type MeekijkenLimiet, type MeekijkenL
 import { maakProgramma, vindUitvoerbaar, type Programma } from './programma.ts';
 import { Uitdelen, draaiTestenInMap, type GitBewerkingen, type Uitkomst as UitdeelUitkomst } from './uitdelen.ts';
 import { Toestemmingen, mag, type Actie } from './toestemming.ts';
+import { appsKoppeling, herkenAppOpen } from './apps.ts';
 import type { TestResultaat } from './nakijken.ts';
 
 function nowIso(): string {
@@ -524,6 +525,7 @@ export class TaakKoppeling {
       return { behandeld: false, ok: false };
     }
     if (!info.verzoekId || !info.actie) return { behandeld: false, ok: false };
+    if (info.actie.soort !== 'taak-uitdelen') return { behandeld: false, ok: false };
 
     const nu = this.nu();
     if (decision === 'rejected' || isKillSwitchActive()) {
@@ -771,6 +773,12 @@ export async function handleChatTurn(
 
   if (herkenTaakVerzoek(cleanPrompt)) {
     return verwerkChatTaak(sessionId, cleanPrompt);
+  }
+
+  const appNaam = herkenAppOpen(cleanPrompt);
+  if (appNaam) {
+    const uitkomst = appsKoppeling.openOpNaam(appNaam);
+    return maakAntwoordRonde(sessionId, cleanPrompt, uitkomst.bericht);
   }
 
   if (usableProviders().length === 0) throw new Error(noAiMessage());

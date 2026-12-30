@@ -17,8 +17,11 @@ import {
   MessageSquare,
   Volume2,
   ListChecks,
+  AppWindow,
 } from 'lucide-react';
 import type {
+  AppInvoer,
+  AppWeergave,
   ApprovalRecord,
   AuditEntry,
   ChatMessage,
@@ -46,8 +49,9 @@ import { TakenLijst } from './components/TakenLijst';
 import { maakMeekijkenLijst, type MeekijkenLijst } from './meekijken';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SessionsView } from './components/SessionsView';
+import { AppsView } from './components/AppsView';
 
-type MainView = 'home' | 'sessies' | 'workflow' | 'instellingen';
+type MainView = 'home' | 'sessies' | 'workflow' | 'apps' | 'instellingen';
 
 interface SpeechRecognitionInstance {
   lang: string;
@@ -117,6 +121,7 @@ export default function App() {
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [lolaTaken, setLolaTaken] = useState<Taak[]>([]);
+  const [apps, setApps] = useState<AppWeergave[]>([]);
   const [meekijken, setMeekijken] = useState<MeekijkenGegevens>({ taken: [], limieten: [] });
   const meekijkenData: MeekijkenLijst = useMemo(
     () => maakMeekijkenLijst(meekijken.taken, meekijken.limieten),
@@ -173,7 +178,7 @@ export default function App() {
   // ── Data fetching ──
   const refreshAll = useCallback(async (sessionIdOverride?: string) => {
     try {
-      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes, takenRes, meekijkenRes] = await Promise.all([
+      const [statusRes, sessRes, actRes, apprRes, provRes, citrepRes, memRes, takenRes, meekijkenRes, appsRes] = await Promise.all([
         fetch('/api/status'),
         fetch('/api/sessions'),
         fetch('/api/activity'),
@@ -183,6 +188,7 @@ export default function App() {
         fetch('/api/memory'),
         fetch('/api/taken'),
         fetch('/api/meekijken'),
+        fetch('/api/apps'),
       ]);
 
       if (statusRes.ok) {
@@ -234,6 +240,10 @@ export default function App() {
       if (meekijkenRes.ok) {
         setMeekijken(await meekijkenRes.json());
       }
+      if (appsRes.ok) {
+        const ad = await appsRes.json();
+        setApps(ad.apps || []);
+      }
     } catch {
       // Keep UI resilient
     }
@@ -243,9 +253,9 @@ export default function App() {
     refreshAll();
   }, [refreshAll]);
 
-  // Op het scherm Workflow twintig seconden frisse gegevens, zodat de lijst meelop.
+  // Op het scherm Workflow en Apps twintig seconden frisse gegevens, zodat de lijst meelop.
   useEffect(() => {
-    if (view !== 'workflow') return;
+    if (view !== 'workflow' && view !== 'apps') return;
     const timer = window.setInterval(() => {
       void refreshAll();
     }, 20_000);
@@ -725,6 +735,62 @@ export default function App() {
     if (activeSessionId === id && remaining[0]) {
       handleSelectSession(remaining[0].id);
     }
+  };
+
+  const haalAppsOp = async () => {
+    try {
+      const res = await fetch('/api/apps');
+      if (res.ok) {
+        const data = await res.json();
+        setApps(data.apps || []);
+      }
+    } catch {
+      // laat de lijst staan
+    }
+  };
+
+  const handleStartApp = async (id: string): Promise<string> => {
+    const res = await fetch(`/api/apps/${encodeURIComponent(id)}/start`, { method: 'POST' });
+    let data: { bericht?: string; error?: string } = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+    await haalAppsOp();
+    return data.bericht || data.error || 'Starten mislukt.';
+  };
+
+  const handleAddApp = async (invoer: AppInvoer): Promise<string> => {
+    const res = await fetch('/api/apps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(invoer),
+    });
+    let data: { bericht?: string; error?: string } = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+    await haalAppsOp();
+    return data.bericht || data.error || 'Toevoegen mislukt.';
+  };
+
+  const handleEditApp = async (id: string, invoer: AppInvoer): Promise<string> => {
+    const res = await fetch(`/api/apps/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(invoer),
+    });
+    let data: { bericht?: string; error?: string } = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+    await haalAppsOp();
+    return data.bericht || data.error || 'Wijzigen mislukt.';
   };
 
   const handleStopTaak = async (id: string) => {
@@ -1330,6 +1396,18 @@ export default function App() {
           </div>
         )}
 
+        {view === 'apps' && (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <AppsView
+              apps={apps}
+              onStart={handleStartApp}
+              onAdd={handleAddApp}
+              onEdit={handleEditApp}
+              onRefresh={haalAppsOp}
+            />
+          </div>
+        )}
+
         {view === 'sessies' && (
           <div className="flex-1 overflow-y-auto">
             <SessionsView
@@ -1422,6 +1500,17 @@ export default function App() {
         >
           <ListChecks className="w-4 h-4" />
           <span className="hidden sm:inline">Workflow</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView('apps')}
+          aria-label="Apps"
+          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
+          style={{ color: view === 'apps' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
+        >
+          <AppWindow className="w-4 h-4" />
+          <span className="hidden sm:inline">Apps</span>
         </button>
 
         <button

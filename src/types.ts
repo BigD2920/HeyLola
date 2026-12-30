@@ -231,6 +231,36 @@ export interface MeekijkenGegevens {
   limieten: MeekijkenLimiet[];
 }
 
+export type AppSoort = 'programma' | 'pagina';
+
+export interface AppInvoer {
+  naam: string;
+  uitleg?: string;
+  versie?: string;
+  soort: AppSoort;
+  adres: string;
+  argumenten?: string[];
+}
+
+export interface AppWeergave {
+  id: string;
+  naam: string;
+  uitleg: string;
+  versie: string;
+  soort: AppSoort;
+  adres: string;
+  argumenten: string[];
+  loopt: boolean;
+}
+
+export interface AppStartResultaat {
+  ok: boolean;
+  bericht: string;
+  looptAl?: boolean;
+  app?: AppWeergave;
+  reden?: 'onbekend' | 'niet-toegestaan' | 'pad-bestaat-niet' | 'soort-niet-toegestaan' | 'fout';
+}
+
 export interface LolaSettings {
   theme: string;
   reducedMotion: boolean;

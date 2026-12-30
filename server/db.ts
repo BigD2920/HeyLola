@@ -170,6 +170,18 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS apps (
+    id TEXT PRIMARY KEY,
+    naam TEXT NOT NULL,
+    uitleg TEXT NOT NULL DEFAULT '',
+    versie TEXT NOT NULL DEFAULT '',
+    soort TEXT NOT NULL,
+    adres TEXT NOT NULL,
+    argumenten TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
