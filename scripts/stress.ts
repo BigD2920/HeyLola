@@ -14,6 +14,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { maakProgramma } from '../server/programma.ts';
 import { mag, Toestemmingen } from '../server/toestemming.ts';
+import { matchWake } from '../src/wakeWord.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSX = path.join(ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -254,6 +255,38 @@ export const proeven: Record<string, Proef> = {
     const gemeten = `voor herstart: Claude ${a.claudeVragen}x gevraagd, invaller ${a.gratis}x; na herstart: Claude ${b.claudeVragen}x, invaller ${b.gratis}x, teller ${b.gebruikt}, pauze ${b.pauze ? 'bewaard' : 'kwijt'}`;
     const geslaagd = a.claudeVragen === 1 && a.gratis === 3 && b.claudeVragen === 0 && b.gratis === 2 && b.gebruikt === 1 && !!b.pauze && b.pauze === a.pauze;
     return { verwacht: 'Claude 1x, daarna altijd invaller, geen dubbele vraag; teller en pauze blijven na herstart', gemeten, geslaagd };
+  },
+
+  async 'stap 5: 20 taken tegelijk, harde stop'() {
+    const l = await startLola();
+    const maak = (i: number) => fetch(l.base + '/api/taken', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ opdracht: `stresstaak ${i}` }) }).then((r) => r.status);
+    const codes = await Promise.all(Array.from({ length: 20 }, (_, i) => maak(i)));
+    await stop(l, 'SIGKILL');
+    const l2 = await startLola({ map: l.map });
+    const taken: { id: string; opdracht: string; stand: string }[] = (await (await fetch(l2.base + '/api/taken')).json()).taken;
+    await stop(l2);
+    const uniek = new Set(taken.map((t) => t.opdracht)).size;
+    const klaar = taken.filter((t) => t.stand === 'klaar').length;
+    const gemeten = `${codes.filter((c) => c === 201).length}/20 aangenomen, na herstart ${taken.length} taken, ${uniek} verschillend, ${klaar} klaar`;
+    return { verwacht: '20 taken, geen dubbel, geen kwijt na harde stop, niets klaar zonder nakijken', gemeten, geslaagd: taken.length === 20 && uniek === 20 && klaar === 0 };
+  },
+
+  async "stap 5: 3 programma's (hangt, liegt, eerlijk)"() {
+    const code = await new Promise<number>((ok) => {
+      const k = spawn(process.execPath, [TSX, '--test', '--test-name-pattern=^stress', 'tests/uitdelen.test.ts'], { cwd: ROOT, stdio: 'ignore' });
+      k.on('exit', (c) => ok(c ?? 1));
+    });
+    return { verwacht: 'de uitdeelproef met 20 taken en 3 programma\'s slaagt', gemeten: code === 0 ? 'geslaagd' : `foutcode ${code}`, geslaagd: code === 0 };
+  },
+
+  async 'stap 6: wekwoord zonder microfoon'() {
+    const vormen = ['Hey Lola', 'hé lola', 'Hei, Lolla', 'hey loola', 'hi Lola.', 'Hey Lola, hoe laat is het?', 'HEY LOLA', 'hey lola!', 'Hé Lola zet muziek op', 'hey, lola'];
+    let herkend = 0;
+    for (let i = 0; i < 100; i++) if (matchWake(vormen[i % vormen.length])) herkend++;
+    const gewoon = ['Lola komt morgen', 'ik zei hey Lola', 'hey allemaal', 'hey Lotte', 'hij Lola', 'het weer is mooi', 'hey', 'ola', 'lollig', 'hallo daar', 'Lola heeft honger', 'hey Lou'];
+    let vals = 0;
+    for (let i = 0; i < 3600; i++) if (matchWake(gewoon[i % gewoon.length] + (i % 7 ? '' : ' echt'))) vals++;
+    return { verwacht: 'minstens 90/100 herkend en hoogstens 2 vals op 3600 gewone zinnen (tekst, geen geluid)', gemeten: `${herkend}/100 herkend, ${vals} vals`, geslaagd: herkend >= 90 && vals <= 2 };
   },
 
 };
