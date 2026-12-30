@@ -1,6 +1,6 @@
 {
- "tijd": 1798600623955,
- "pct": 81.5,
+ "tijd": 1798601223690,
+ "pct": 83.5,
  "klaar": 10,
  "totaal": 13,
  "stappen": [
@@ -76,10 +76,10 @@
   },
   {
    "naam": "7: meekijken",
-   "zin": "wordt getest",
-   "p": 60,
-   "fase": 2,
-   "wie": "kilo-auto"
+   "zin": "wordt nagekeken",
+   "p": 85,
+   "fase": 3,
+   "wie": "kilo-open"
   },
   {
    "naam": "12: tabblad met je apps",
