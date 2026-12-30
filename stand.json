@@ -1,6 +1,6 @@
 {
- "tijd": 1798600021875,
- "pct": 80.8,
+ "tijd": 1798600623955,
+ "pct": 81.5,
  "klaar": 10,
  "totaal": 13,
  "stappen": [
@@ -76,9 +76,9 @@
   },
   {
    "naam": "7: meekijken",
-   "zin": "wordt gebouwd",
-   "p": 50,
-   "fase": 1,
+   "zin": "wordt getest",
+   "p": 60,
+   "fase": 2,
    "wie": "kilo-auto"
   },
   {
