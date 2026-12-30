@@ -55,3 +55,7 @@ scherm (src/, React) → server.ts (Express) → server/lola.ts → server/ai.ts
 1. Toon nooit verzonnen cijfers, namen of resultaten. Bestaat iets nog niet, zet dat er dan bij.
 2. Eigen branch `ai/<naam>/<taak>`, één taak per PR, met een test erbij.
 3. De plannen en beslissingen staan in [the-council, `apps/hey-lola/`](https://github.com/BigD2920/the-council/tree/main/apps/hey-lola). De code staat hier.
+
+## Stresstest
+
+`npm run stress` start de echte server met een nagemaakte AI (gratis, zonder internet) en toont een tabel met proef, verwacht, gemeten en geslaagd. Zakt een proef, dan eindigt het met foutcode 1. Deel 1: bezette poort, 200 vragen met geheugenmeting, twee tabbladen tegelijk, antwoord van 5 MB, harde stop en herstart, database op slot.

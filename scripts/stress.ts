@@ -1,0 +1,218 @@
+/**
+ * Stresstest van het geheel (stap 9, deel 1). Gratis en zonder internet:
+ * elke proef start de echte server op een vrije poort met een tijdelijke gegevensmap
+ * en een nagemaakte AI. Uitvoer: een tabel proef | verwacht | gemeten | geslaagd.
+ * Zakt een proef, dan eindigt het script met foutcode 1.
+ */
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const TSX = path.join(ROOT, 'node_modules/tsx/dist/cli.mjs');
+const kinderen: ChildProcess[] = [];
+
+export interface Uitslag { proef: string; verwacht: string; gemeten: string; geslaagd: boolean }
+
+type Antwoord = (model: string, system: string) => { status?: number; text?: string; wachtMs?: number };
+
+export async function nepAi(antwoord: Antwoord) {
+  let vragen = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      vragen++;
+      const data = JSON.parse(body || '{}');
+      const r = antwoord(String(data.model ?? ''), String(data.messages?.[0]?.content ?? ''));
+      setTimeout(() => {
+        res.writeHead(r.status ?? 200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: r.text ?? '' } }] }));
+      }, r.wachtMs ?? 0);
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  server.unref();
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, aantal: () => vragen, sluit: () => server.close() };
+}
+
+export async function vrijePoort(): Promise<number> {
+  const s = http.createServer();
+  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+  const { port } = s.address() as AddressInfo;
+  await new Promise((ok) => s.close(ok));
+  return port;
+}
+
+const nieuweMap = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lola-stress-'));
+
+interface Lola { kind: ChildProcess; base: string; log: () => string; map: string; port: number }
+
+export async function startLola(o: { aiUrl?: string; map?: string; port?: number; wachtMs?: number } = {}): Promise<Lola> {
+  const port = o.port ?? (await vrijePoort());
+  const map = o.map ?? nieuweMap();
+  const sleutels = o.aiUrl
+    ? { GROQ_API_KEY: 'nep', OPENROUTER_API_KEY: 'nep', GROQ_BASE_URL: o.aiUrl, OPENROUTER_BASE_URL: o.aiUrl }
+    : { GROQ_API_KEY: '', OPENROUTER_API_KEY: '' };
+  const kind = spawn(process.execPath, [TSX, 'server.ts', '--productie'], {
+    cwd: ROOT,
+    env: { ...process.env, GEMINI_API_KEY: '', HOST: '', DISABLE_HMR: '', PORT: String(port), LOLA_DATA_DIR: map, ...sleutels },
+  });
+  kinderen.push(kind);
+  let log = '';
+  kind.stdout?.on('data', (d) => (log += d));
+  kind.stderr?.on('data', (d) => (log += d));
+  await new Promise<void>((ok, fout) => {
+    const t = setTimeout(() => fout(new Error('start duurde te lang\n' + log)), o.wachtMs ?? 20000);
+    kind.stdout?.on('data', (d) => String(d).includes('draait op') && (clearTimeout(t), ok()));
+    kind.on('exit', (c) => (clearTimeout(t), fout(new Error(`gestopt met code ${c}\n${log}`))));
+  });
+  return { kind, base: `http://127.0.0.1:${port}`, log: () => log, map, port };
+}
+
+async function chat(l: Lola, prompt: string, sessionId?: string) {
+  const res = await fetch(l.base + '/api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, sessionId, forceMode: 'simple' }),
+  });
+  return { status: res.status, data: (await res.json()) as any };
+}
+
+const leeft = async (l: Lola) => (await fetch(l.base + '/api/status').catch(() => null))?.ok === true;
+
+function rssMb(pid: number | undefined): number | null {
+  try {
+    const regel = fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/);
+    return regel ? Math.round(Number(regel[1]) / 1024) : null;
+  } catch { return null; }
+}
+
+function stop(l: Lola, sein: NodeJS.Signals = 'SIGTERM') {
+  return new Promise<void>((ok) => {
+    if (l.kind.exitCode !== null) return ok();
+    l.kind.once('exit', () => ok());
+    l.kind.kill(sein);
+  });
+}
+
+type Proef = () => Promise<Omit<Uitslag, 'proef'>>;
+
+export const proeven: Record<string, Proef> = {
+  async 'poort bezet'() {
+    const bezet = http.createServer();
+    await new Promise<void>((ok) => bezet.listen(0, '127.0.0.1', ok));
+    const port = (bezet.address() as AddressInfo).port;
+    let gemeten: string;
+    try { const l = await startLola({ port, wachtMs: 8000 }); gemeten = 'gestart op bezette poort'; await stop(l); }
+    catch (e) { const m = String(e); gemeten = /EADDRINUSE|in gebruik/i.test(m) ? 'stopt met duidelijke melding' : 'stopt zonder duidelijke melding'; }
+    bezet.close();
+    return { verwacht: 'stopt met duidelijke melding', gemeten, geslaagd: gemeten === 'stopt met duidelijke melding' };
+  },
+
+  async '200 vragen na elkaar'() {
+    const ai = await nepAi(() => ({ text: 'ok' }));
+    const l = await startLola({ aiUrl: ai.url });
+    let fouten = 0; let begin: number | null = null;
+    for (let i = 0; i < 200; i++) {
+      if ((await chat(l, `vraag ${i}`)).status !== 200) fouten++;
+      if (i === 19) begin = rssMb(l.kind.pid);
+    }
+    const eind = rssMb(l.kind.pid);
+    await stop(l); ai.sluit();
+    const groei = begin !== null && eind !== null ? eind - begin : null;
+    const geslaagd = fouten === 0 && (groei === null || groei < 100);
+    return { verwacht: '0 fouten, geheugen groeit < 100 MB', gemeten: `${fouten} fouten, groei ${groei === null ? 'niet meetbaar op dit systeem' : groei + ' MB'}`, geslaagd };
+  },
+
+  async 'twee tabbladen tegelijk'() {
+    const ai = await nepAi(() => ({ text: 'ok', wachtMs: 30 }));
+    const l = await startLola({ aiUrl: ai.url });
+    const sessie = 'sessie-welkom';
+    const r = await Promise.all(Array.from({ length: 20 }, (_, i) => chat(l, `tab ${i % 2} vraag ${i}`, sessie)));
+    const berichten = (await (await fetch(`${l.base}/api/sessions/${sessie}/messages`)).json()) as unknown;
+    const lijst = Array.isArray(berichten) ? berichten : ((berichten as any)?.messages ?? []);
+    const vragen = lijst.filter((m: any) => m.role === 'user' && /^tab \d vraag/.test(m.content)).length;
+    await stop(l); ai.sluit();
+    const ok = r.every((x) => x.status === 200) && vragen === 20;
+    return { verwacht: '20 antwoorden, 20 vragen bewaard', gemeten: `${r.filter((x) => x.status === 200).length} antwoorden, ${vragen} vragen bewaard`, geslaagd: ok };
+  },
+
+  async 'antwoord van 5 MB'() {
+    const groot = 'a'.repeat(5 * 1024 * 1024);
+    const ai = await nepAi(() => ({ text: groot }));
+    const l = await startLola({ aiUrl: ai.url });
+    const r = await chat(l, 'geef veel tekst').catch(() => ({ status: 0, data: null }));
+    const nog = await leeft(l);
+    await stop(l); ai.sluit();
+    return { verwacht: 'server blijft draaien en antwoordt', gemeten: `status ${r.status}, server ${nog ? 'draait' : 'weg'}`, geslaagd: nog && (r.status === 200 || r.status === 500) };
+  },
+
+  async 'hard gestopt midden in een vraag'() {
+    const ai = await nepAi(() => ({ text: 'laat', wachtMs: 3000 }));
+    const map = nieuweMap();
+    const l = await startLola({ aiUrl: ai.url, map });
+    await chat(l, 'eerst bewaard');
+    void chat(l, 'deze wordt onderbroken').catch(() => null);
+    await new Promise((ok) => setTimeout(ok, 300));
+    await stop(l, 'SIGKILL');
+    let gemeten = '';
+    let ok = false;
+    try {
+      const l2 = await startLola({ aiUrl: ai.url, map });
+      const lijst: any = await (await fetch(`${l2.base}/api/sessions/sessie-welkom/messages`)).json();
+      const items = Array.isArray(lijst) ? lijst : (lijst?.messages ?? []);
+      const bewaard = items.some((m: any) => m.content === 'eerst bewaard');
+      const nieuw = (await chat(l2, 'na herstart')).status;
+      ok = bewaard && nieuw !== 0 && (await leeft(l2));
+      gemeten = `herstart ok, oude vraag ${bewaard ? 'bewaard' : 'kwijt'}, nieuwe vraag status ${nieuw}`;
+      await stop(l2);
+    } catch (e) { gemeten = 'herstart mislukt: ' + String(e).split('\n')[0]; }
+    ai.sluit();
+    return { verwacht: 'herstart, oude gegevens bewaard', gemeten, geslaagd: ok };
+  },
+
+  async 'database op slot'() {
+    const ai = await nepAi(() => ({ text: 'ok' }));
+    const map = nieuweMap();
+    const l = await startLola({ aiUrl: ai.url, map });
+    const db = fs.readdirSync(map).find((f) => f.endsWith('.db') || f.endsWith('.sqlite'));
+    if (!db) { await stop(l); ai.sluit(); return { verwacht: 'gegevensbestand gevonden', gemeten: 'geen .db-bestand in de gegevensmap', geslaagd: false }; }
+    const slot = new DatabaseSync(path.join(map, db));
+    slot.exec('BEGIN EXCLUSIVE;');
+    const r = await Promise.race([
+      chat(l, 'tijdens het slot').then((x) => `status ${x.status}`),
+      new Promise<string>((ok) => setTimeout(() => ok('geen antwoord binnen 15 s'), 15000)),
+    ]);
+    slot.exec('ROLLBACK;'); slot.close();
+    const nog = await leeft(l);
+    const daarna = (await chat(l, 'na het slot')).status;
+    await stop(l); ai.sluit();
+    return { verwacht: 'geen crash, na het slot werkt alles', gemeten: `${r}, server ${nog ? 'draait' : 'weg'}, daarna status ${daarna}`, geslaagd: nog && daarna === 200 };
+  },
+};
+
+export function tabel(u: Uitslag[]): string {
+  const rij = (c: string[]) => `| ${c.join(' | ')} |`;
+  return [rij(['proef', 'verwacht', 'gemeten', 'geslaagd']), rij(['---', '---', '---', '---']),
+    ...u.map((x) => rij([x.proef, x.verwacht, x.gemeten, x.geslaagd ? 'ja' : 'NEE'])) ].join('\n');
+}
+
+export async function voerUit(namen = Object.keys(proeven)): Promise<Uitslag[]> {
+  const uit: Uitslag[] = [];
+  for (const proef of namen) {
+    try { uit.push({ proef, ...(await proeven[proef]()) }); }
+    catch (e) { uit.push({ proef, verwacht: '-', gemeten: 'fout: ' + String(e).split('\n')[0], geslaagd: false }); }
+  }
+  kinderen.forEach((k) => k.exitCode === null && k.kill('SIGKILL'));
+  return uit;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
+  const u = await voerUit();
+  console.log(tabel(u));
+  process.exit(u.every((x) => x.geslaagd) ? 0 : 1);
+}
