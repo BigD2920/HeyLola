@@ -1,6 +1,6 @@
 {
- "tijd": 1798604223657,
- "pct": 89.2,
+ "tijd": 1798605122640,
+ "pct": 91.2,
  "klaar": 11,
  "totaal": 13,
  "stappen": [
@@ -83,10 +83,10 @@
   },
   {
    "naam": "12: tabblad met je apps",
-   "zin": "wordt gebouwd",
-   "p": 60,
-   "fase": 1,
-   "wie": "particle"
+   "zin": "wordt nagekeken",
+   "p": 85,
+   "fase": 3,
+   "wie": "gemini"
   },
   {
    "naam": "9: stresstest",
