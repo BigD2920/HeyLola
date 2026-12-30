@@ -137,8 +137,14 @@ function keurInstellingen(
   return { ok: true, waarde: uit as Partial<LolaSettings> };
 }
 
-function verrijkSettings(settings: ReturnType<typeof getSettings>) {
-  return taakKoppeling.programmas().then((programmas) => ({ ...settings, programmas }));
+async function verrijkSettings(settings: ReturnType<typeof getSettings>) {
+  // Kiezen welke programma's gevonden zijn mag nooit /api/status laten omvallen:
+  // de status bepaalt of Hey Lola bruikbaar is, ook als een programma zoek is.
+  try {
+    return { ...settings, programmas: await taakKoppeling.programmas() };
+  } catch {
+    return settings;
+  }
 }
 
 async function startServer() {
@@ -244,7 +250,7 @@ async function startServer() {
   app.post('/api/taken', async (req, res) => {
     try {
       if (isKillSwitchActive()) {
-        return res.status(500).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+        return res.status(409).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
       }
       const opdracht = typeof req.body?.opdracht === 'string' ? req.body.opdracht.trim() : '';
       const uitvoerder = typeof req.body?.uitvoerder === 'string' ? req.body.uitvoerder : undefined;
@@ -261,7 +267,8 @@ async function startServer() {
       const taak = await taakKoppeling.stopTaak(req.params.id);
       res.json({ ok: true, taak });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Taak kon niet worden gestopt.' });
+      const bericht = err instanceof Error ? err.message : 'Taak kon niet worden gestopt.';
+      res.status(bericht === 'Taak niet gevonden.' ? 404 : 409).json({ error: bericht });
     }
   });
 

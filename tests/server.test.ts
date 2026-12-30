@@ -341,3 +341,39 @@ test('skills staan ook op de server uit zolang ze niet gebouwd zijn', async () =
   const opnieuw = await lola.get('/api/status');
   assert.ok(opnieuw.settings.skills.every((s: any) => s.enabled === false));
 });
+
+test('de noodstop weigert een nieuwe taak met 409 en zet er geen klaar', async () => {
+  const lola = await startLola({});
+  await lola.post('/api/kill-switch', { active: true });
+  const uit = await lola.post('/api/taken', { opdracht: 'Zet de verwarming aan' });
+  assert.equal(uit.status, 409);
+  assert.match(uit.data.error, /NOODSTOP/);
+  assert.equal((await lola.get('/api/taken')).taken.length, 0);
+});
+
+test('een onbekende taak stoppen geeft 404, een afgewerkte taak 409', async () => {
+  const lola = await startLola({});
+  const mis = await lola.post('/api/taken/bestaat-niet/stop');
+  assert.equal(mis.status, 404);
+  assert.match(mis.data.error, /niet gevonden/i);
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(lola.dataDir, 'lola.db'));
+  const ts = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO taken (id, opdracht, stand, gemaakt, gewijzigd) VALUES ('af', 'iets', 'klaar', ?, ?)"
+  ).run(ts, ts);
+  db.close();
+
+  const klaar = await lola.post('/api/taken/af/stop');
+  assert.equal(klaar.status, 409);
+  assert.match(klaar.data.error, /kan niet gestopt worden/);
+});
+
+test('de status blijft antwoorden, ook met de programmalijst erbij', async () => {
+  const lola = await startLola({});
+  const status = await lola.get('/api/status');
+  assert.equal(status.killSwitch, false);
+  assert.ok(Array.isArray(status.programmas));
+  assert.deepEqual(status.programmas, status.settings.programmas);
+});

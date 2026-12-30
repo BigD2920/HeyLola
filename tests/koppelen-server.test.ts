@@ -161,11 +161,11 @@ test('POST /api/taken, gesprek, kaart, stop en noodstop via de echte server met 
     assert.ok(taken.some((t: any) => t.opdracht === 'verstuur het rapport'));
 
     const stopRes = await lola.post(`/api/taken/${taken[0].id}/stop`);
-    assert.ok(stopRes.status === 200 || stopRes.status === 400, JSON.stringify(stopRes.data));
+    assert.ok([200, 404, 409].includes(stopRes.status), JSON.stringify(stopRes.data));
 
     await lola.post('/api/kill-switch', { active: true });
     const naNoodstop = await lola.post('/api/taken', { opdracht: 'laat iemand iets nieuws doen' });
-    assert.equal(naNoodstop.status, 500);
+    assert.equal(naNoodstop.status, 409);
     await lola.post('/api/kill-switch', { active: false });
   } finally {
     await lola.stop();

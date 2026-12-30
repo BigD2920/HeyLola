@@ -671,11 +671,11 @@ process.stdout.write('klaar');
     assert.ok(taken.some((t: any) => t.opdracht === 'verstuur het rapport'));
 
     const stopRes = await post(`/api/taken/${taken[0].id}/stop`);
-    assert.ok(stopRes.status === 200 || stopRes.status === 400, JSON.stringify(stopRes.data));
+    assert.ok([200, 404, 409].includes(stopRes.status), JSON.stringify(stopRes.data));
 
     await post('/api/kill-switch', { active: true });
     const naNoodstop = await post('/api/taken', { opdracht: 'laat iemand iets nieuws doen' });
-    assert.equal(naNoodstop.status, 500);
+    assert.equal(naNoodstop.status, 409);
     await post('/api/kill-switch', { active: false });
   } finally {
     child.kill();
