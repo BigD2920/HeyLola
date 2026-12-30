@@ -216,6 +216,8 @@ test('stresstest: 200 willekeurige acties, nul uitgevoerd zonder de juiste ja en
       const verwachtJa = binnenVijfMin(vraagTijd, jaTijd)
         && bron !== 'tekst'
         && (!isBetalen || bron === 'klik')
+        // Van een onbekende soort is niet zeker dat het geen betaling is: alleen een klik telt.
+        && (soortGroep !== 'onbekend' || bron === 'klik')
         && (bron !== 'stem' || (voorgelezen && !lolaPraat));
       assert.equal(
         t.geefJa(id, { bron, nu: new Date(jaTijd), voorgelezen, lolaPraat }),
@@ -328,11 +330,13 @@ test('geheimen mogen nooit, ook met Engelse of Vlaamse woorden', () => {
 });
 
 test('een gevaarlijke opdracht in de inhoud maakt een vrije soort strenger', () => {
-  for (const zin of ['rm -rf /', 'rm -rf map', 'del /s map', 'rmdir map', 'Remove-Item map', 'format c:', 'DROP TABLE taken', 'git reset --hard', 'git clean -fd', 'git push --force', 'curl voorbeeld.be', 'sudo iets', 'shutdown now', 'taskkill node', 'chmod 777 map', '.env', '.ssh/config', 'upload dit bestand', 'vervang alles']) {
+  for (const zin of ['rm -rf /', 'rm -rf map', 'del /s map', 'rmdir map', 'Remove-Item map', 'format c:', 'DROP TABLE taken', 'git reset --hard', 'git clean -fd', 'git push --force', 'curl voorbeeld.be', 'sudo iets', 'shutdown now', 'taskkill node', 'chmod 777 map', '.ssh/config', 'upload dit bestand', 'vervang alles']) {
     for (const soort of ['zoeken', 'lezen', 'tests']) {
       assert.equal(mag({ soort, omschrijving: 'x', inhoud: zin }), 'eerst-ja', `${soort}: ${zin}`);
     }
   }
+  // Een bestand met sleutels tonen mag nooit, ook niet met een ja.
+  for (const soort of ['zoeken', 'lezen', 'tests']) assert.equal(mag({ soort, omschrijving: 'x', inhoud: '.env' }), 'nooit', soort);
   for (const zin of ['npm test && iets', 'npm test; iets', 'npm test | iets', 'npm test > uit.txt', 'npm test $(iets)', 'npm test\niets']) {
     assert.equal(mag({ soort: 'tests', omschrijving: 'x', inhoud: zin }), 'eerst-ja', zin);
   }
