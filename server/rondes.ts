@@ -165,15 +165,23 @@ export async function achtergrondControle(omgeving: AchtergrondOmgeving): Promis
  * Start de achtergrondronde-timer. De timer krijgt unref(), zodat hij het
  * afsluiten van de server nooit tegenhoudt. De teruggegeven functie stopt hem.
  */
+const FOUT_OPNIEUW_MS = 60_000;
+
 export function startAchtergrondRondes(omgeving: AchtergrondOmgeving): () => void {
   let gestopt = false;
   let timer: AchtergrondTimer | undefined;
 
   const tik = async () => {
     if (gestopt) return;
-    const uitkomst = await achtergrondControle(omgeving);
+    let volgendeMs = FOUT_OPNIEUW_MS;
+    try {
+      volgendeMs = (await achtergrondControle(omgeving)).volgendeMs;
+    } catch (fout) {
+      // Bv. een database die even op slot zit: niet crashen, later opnieuw proberen.
+      console.error('Achtergrondronde mislukt, opnieuw over 1 minuut:', fout instanceof Error ? fout.message : fout);
+    }
     if (gestopt) return;
-    timer = omgeving.plan(uitkomst.volgendeMs, () => {
+    timer = omgeving.plan(volgendeMs, () => {
       void tik();
     });
     timer.unref?.();
