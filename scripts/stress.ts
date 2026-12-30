@@ -243,6 +243,19 @@ export const proeven: Record<string, Proef> = {
     return { verwacht: '20/20 meekijkvragen antwoorden', gemeten: `${goed}/20`, geslaagd: goed === 20 };
   },
 
+  async 'stap 2: Claude-limiet en invaller'() {
+    const map = nieuweMap();
+    const draai = (keer: number) => new Promise<any>((ok, fout) => {
+      const k = spawn(process.execPath, [TSX, 'scripts/stress-claude.ts', map, String(keer)], { cwd: ROOT });
+      let uit = ''; k.stdout.on('data', (d) => (uit += d));
+      k.on('exit', (c) => (c === 0 ? ok(JSON.parse(uit.trim().split('\n').pop()!)) : fout(new Error('code ' + c))));
+    });
+    const a = await draai(3); const b = await draai(2);
+    const gemeten = `voor herstart: Claude ${a.claudeVragen}x gevraagd, invaller ${a.gratis}x; na herstart: Claude ${b.claudeVragen}x, invaller ${b.gratis}x, teller ${b.gebruikt}, pauze ${b.pauze ? 'bewaard' : 'kwijt'}`;
+    const geslaagd = a.claudeVragen === 1 && a.gratis === 3 && b.claudeVragen === 0 && b.gratis === 2 && b.gebruikt === 1 && !!b.pauze && b.pauze === a.pauze;
+    return { verwacht: 'Claude 1x, daarna altijd invaller, geen dubbele vraag; teller en pauze blijven na herstart', gemeten, geslaagd };
+  },
+
 };
 
 export function tabel(u: Uitslag[]): string {
