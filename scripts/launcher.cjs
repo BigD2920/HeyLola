@@ -23,12 +23,22 @@ for (const regel of fs.readFileSync(envBestand, 'utf8').split(/\r?\n/)) {
 }
 
 if (!process.env.LOLA_DATA_DIR) process.env.LOLA_DATA_DIR = path.join(basis, 'data');
+const logBestand = path.join(basis, 'launcher.log');
 const port = Number(process.env.PORT) || 3000;
 const url = `http://localhost:${port}`;
 const windows = process.platform === 'win32';
 
+function schrijfLog(regel) {
+  try {
+    fs.appendFileSync(logBestand, `[${new Date().toISOString()}] ${regel}\n`, 'utf8');
+  } catch {
+    // Volle schijf of rechtenfout mag opstarten niet breken.
+  }
+}
+
 function openBrowser() {
   console.log(`Hey Lola staat klaar op ${url}`);
+  schrijfLog(`Hey Lola staat klaar op ${url}`);
   if (process.env.LOLA_GEEN_BROWSER) return;
   const [cmd, args] = windows ? ['cmd', ['/c', 'start', '', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
   spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
@@ -76,6 +86,7 @@ async function main() {
 }
 
 main().catch((fout) => {
+  schrijfLog(`Startfout: ${fout instanceof Error ? fout.message : String(fout)}`);
   console.error(fout);
   process.exit(1);
 });
