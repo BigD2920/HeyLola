@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Mic,
-  MicOff,
   Square,
   Settings,
   Search,
@@ -18,6 +17,8 @@ import {
   Volume2,
   ListChecks,
   AppWindow,
+  ArrowLeft,
+  Dog,
 } from 'lucide-react';
 import type {
   AppInvoer,
@@ -45,11 +46,15 @@ import { KeeshondMascot, VoiceWaveBars, getMascotLabel } from './components/Kees
 import { NoodstopScreen } from './components/NoodstopScreen';
 import { ApprovalCard } from './components/ApprovalCard';
 import { WorkflowActivity } from './components/WorkflowActivity';
+import { NuBezig } from './components/NuBezig';
 import { TakenLijst } from './components/TakenLijst';
 import { maakMeekijkenLijst, type MeekijkenLijst } from './meekijken';
-import { SettingsView, type SettingsTab } from './components/SettingsView';
+import { type SettingsTab } from './components/SettingsView';
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const AgentsCitrepView = lazy(() => import('./components/AgentsCitrepView').then((m) => ({ default: m.AgentsCitrepView })));
 import { SessionsView } from './components/SessionsView';
 import { AppsView } from './components/AppsView';
+import { openKleineLola } from './kleineLola';
 
 type MainView = 'home' | 'sessies' | 'workflow' | 'apps' | 'instellingen';
 
@@ -107,6 +112,7 @@ export default function App() {
 
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [activityViewMode, setActivityViewMode] = useState<'lijst' | 'stroom'>('lijst');
+  const [kleineFout, setKleineFout] = useState<string | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
   const [selectedStep, setSelectedStep] = useState<WorkflowStep | null>(null);
 
@@ -262,12 +268,27 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [view, refreshAll]);
 
-  // Scroll chat smoothly to latest message
+  // Houd 'Nu bezig' op Home actueel (taken en goedkeuringen, de chat blijft ongemoeid).
   useEffect(() => {
-    if (view === 'home') {
+    if (view !== 'home') return;
+    const timer = window.setInterval(async () => {
+      try {
+        const [res, appr] = await Promise.all([fetch('/api/taken'), fetch('/api/approvals')]);
+        if (res.ok) setLolaTaken((await res.json()).taken || []);
+        if (appr.ok) setApprovals((await appr.json()).approvals || []);
+      } catch {
+        // laat de lijst staan
+      }
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [view]);
+
+  // Scroll chat smoothly to latest message (een vers gesprek blijft bovenaan beginnen)
+  useEffect(() => {
+    if (view === 'home' && messages.length > 1) {
       chatEndRef.current?.scrollIntoView({ behavior: settings.reducedMotion ? 'auto' : 'smooth' });
     }
-  }, [messages.length, view, settings.reducedMotion]);
+  }, [messages.length, approvals.length, view, settings.reducedMotion]);
 
   // ── Dutch Speech Synthesis (TTS) ──
   const stopSpeaking = useCallback(() => {
@@ -879,6 +900,18 @@ export default function App() {
 
   const anyInvallerActive = managers.some((m) => m.isInvaller);
 
+  // Grote Lola bij een vers gesprek of tijdens het luisteren; anders een smalle strook zodat de chat ruimte houdt.
+  const grootBeeld =
+    (messages.length <= 1 || isListening) && !chatError && pendingApprovals.length === 0 && !showMascotStatusBar;
+
+  const navItems = [
+    { id: 'home' as const, label: 'Home', titel: 'Home', Icoon: Home },
+    { id: 'sessies' as const, label: 'Sessies', titel: 'Sessies', Icoon: MessageSquare },
+    { id: 'workflow' as const, label: 'Workflow', titel: 'Workflow: wie doet wat', Icoon: ListChecks },
+    { id: 'apps' as const, label: 'Apps', titel: 'Apps', Icoon: AppWindow },
+    { id: 'instellingen' as const, label: 'Instellingen', titel: 'Instellingen', Icoon: Settings },
+  ];
+
   return (
     <div className="h-full flex flex-col overflow-hidden" style={{ color: 'var(--lola-text)' }}>
       {/* FULL-SCREEN RED NOODSTOP OVERLAY */}
@@ -891,7 +924,7 @@ export default function App() {
 
       {/* TOP BAR: "Hey Lola" left · Project selector center · 3 small functional icons right */}
       <header
-        className="h-14 px-4 sm:px-6 border-b flex items-center justify-between gap-4 shrink-0"
+        className="h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-4 shrink-0"
         style={{
           backgroundColor: 'var(--lola-surface)',
           borderColor: 'var(--lola-border)',
@@ -900,10 +933,12 @@ export default function App() {
         <button
           type="button"
           onClick={() => setView('home')}
-          className="font-display text-lg font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Hey Lola"
+          className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
           style={{ color: 'var(--lola-text)' }}
         >
-          Hey Lola
+          <img src="/icoon-192.png" alt="" className="w-8 h-8 sm:w-9 sm:h-9 rounded-full" />
+          <span className="hidden min-[360px]:inline">Hey Lola</span>
         </button>
 
         <div className="flex items-center justify-center min-w-0">
@@ -911,7 +946,7 @@ export default function App() {
             aria-label="Actief project"
             value={settings.activeProject}
             onChange={(e) => handleUpdateSettings({ activeProject: e.target.value })}
-            className="text-sm font-medium px-3 py-1.5 rounded-lg border cursor-pointer truncate max-w-[180px]"
+            className="text-sm font-medium px-3 py-1.5 rounded-lg border cursor-pointer truncate w-full max-w-[130px] sm:max-w-[180px]"
             style={{
               backgroundColor: 'var(--lola-bg)',
               borderColor: 'var(--lola-border)',
@@ -928,6 +963,21 @@ export default function App() {
 
         {/* 3 small functional icons right */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={async () => {
+              setKleineFout(null);
+              const uit = await openKleineLola();
+              if (!uit.ok) setKleineFout(uit.fout);
+            }}
+            aria-label="Kleine Lola op het bureaublad"
+            title="Kleine Lola: klein venster dat boven andere vensters blijft"
+            className="p-2 rounded-lg transition-colors hover:opacity-80 cursor-pointer"
+            style={{ color: 'var(--lola-text-muted)' }}
+          >
+            <Dog className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -977,50 +1027,114 @@ export default function App() {
         </div>
       </header>
 
+      {kleineFout && (
+        <div
+          role="alert"
+          className="px-4 py-2 text-xs flex items-center justify-between gap-3 shrink-0"
+          style={{ backgroundColor: 'var(--lola-surface)', color: 'var(--lola-text-muted)' }}
+        >
+          <span>{kleineFout}</span>
+          <button type="button" onClick={() => setKleineFout(null)} className="underline cursor-pointer">
+            Sluiten
+          </button>
+        </div>
+      )}
+      <div className="flex-1 min-h-0 flex">
+      {/* ZIJBALK (breed scherm) */}
+      <nav
+        aria-label="Hoofdnavigatie"
+        className="hidden md:flex w-56 shrink-0 flex-col gap-1.5 py-6 pr-3 border-r"
+        style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
+      >
+        {navItems.map(({ id, label, titel, Icoon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setView(id)}
+            title={titel}
+            aria-current={view === id ? 'page' : undefined}
+            className={`lola-nav ${view === id ? 'lola-nav-actief' : ''}`}
+          >
+            <Icoon className="w-5 h-5 shrink-0" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+
       {/* MAIN CONTENT VIEWPORT */}
-      <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <main className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {view === 'home' && (
           <div className="flex-1 min-h-0 flex flex-col">
-            {/* Mascot + Live State Strip */}
-            {settings.showMascot && (
-              <div
-                className="px-4 sm:px-6 py-2.5 border-b flex items-center justify-between gap-4 shrink-0"
-                style={{ borderColor: 'var(--lola-border)' }}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <KeeshondMascot
-                    state={mascotState}
-                    size={50}
-                    onClick={() => setShowMascotStatusBar((v) => !v)}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-display font-semibold text-sm">
-                        {getMascotLabel(mascotState)}
-                      </span>
-                      <VoiceWaveBars active={isListening || isSpeaking} />
-                    </div>
-                    <p className="text-xs truncate" style={{ color: 'var(--lola-text-muted)' }}>
-                      {anyInvallerActive
-                        ? 'Invaller actief op manager-stoel · klik op de keeshond voor details'
-                        : 'Klik op Praten of druk Spatie om handsfree te spreken'}
-                    </p>
-                  </div>
-                </div>
+            <NuBezig compact={!grootBeeld} verwerkt={isSending} goedkeuringen={pendingApprovals} taken={lolaTaken} />
 
-                {isSpeaking && (
-                  <button
-                    type="button"
-                    onClick={stopSpeaking}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border cursor-pointer shrink-0"
-                    style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>Stil</span>
-                  </button>
-                )}
+            {/* LOLA: houding, toestand, golfvorm en microfoon */}
+            <section
+              aria-label="Lola"
+              className={
+                grootBeeld
+                  ? 'shrink-0 flex flex-col items-center text-center px-4 pt-3 pb-1 gap-1.5'
+                  : 'shrink-0 flex items-center gap-3 px-4 sm:px-6 py-2.5 border-b xl:pr-80'
+              }
+              style={{ borderColor: 'var(--lola-border)' }}
+            >
+              {settings.showMascot && (
+                <KeeshondMascot
+                  state={mascotState}
+                  size={grootBeeld ? 'clamp(88px, 15vh, 240px)' : 64}
+                  onClick={() => setShowMascotStatusBar((v) => !v)}
+                />
+              )}
+              <div className={grootBeeld ? '' : 'min-w-0'}>
+                <h1
+                  className={`font-display font-bold tracking-tight ${grootBeeld ? 'text-3xl [@media(min-height:960px)]:text-5xl' : 'text-base truncate'}`}
+                >
+                  {getMascotLabel(mascotState)}
+                </h1>
+                <p
+                  className={grootBeeld ? 'text-xs sm:text-sm' : 'text-xs truncate'}
+                  style={{ color: 'var(--lola-text-muted)' }}
+                >
+                  {isListening
+                    ? 'Zeg het maar.'
+                    : anyInvallerActive
+                      ? 'Invaller actief op manager-stoel · klik op de keeshond voor details'
+                      : 'Klik op de microfoon of druk Spatie om handsfree te spreken'}
+                </p>
               </div>
-            )}
+              {/* Groot beeld: de microfoon staat midden op de golf, zodat alles zonder scrollen past. */}
+              <div className={grootBeeld ? 'relative w-full max-w-2xl shrink-0 flex justify-center' : 'contents'}>
+              <VoiceWaveBars
+                active={isListening || isSpeaking}
+                className={grootBeeld ? 'absolute inset-0 w-full h-full' : 'hidden sm:block flex-1 min-w-0 h-10'}
+              />
+
+              {/* Big Round Mic Button (>= 56px, flat icon, Spacebar shortcut) */}
+              <button
+                type="button"
+                onClick={toggleMic}
+                disabled={isSending}
+                aria-label={isListening ? 'Stop met luisteren en verstuur' : 'Praten (Spatiebalk)'}
+                title={isListening ? 'Klik om te versturen' : 'Praten (Spatiebalk)'}
+                className={`lola-micro rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer disabled:opacity-50 ${
+                  grootBeeld ? 'relative w-16 h-16 my-1' : 'w-14 h-14 ml-auto mr-1.5'
+                } ${isListening ? 'lola-micro-luistert' : ''}`}
+              >
+                <Mic className="w-7 h-7" />
+              </button>
+              </div>
+
+              {isSpeaking && (
+                <button
+                  type="button"
+                  onClick={stopSpeaking}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border cursor-pointer shrink-0"
+                  style={{ borderColor: 'var(--lola-border)', color: 'var(--lola-text)' }}
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Stil</span>
+                </button>
+              )}
+            </section>
 
             {/* Collapsible Mascot Status Bar (opened by clicking the Keeshond) */}
             {showMascotStatusBar && (
@@ -1066,8 +1180,8 @@ export default function App() {
             )}
 
             {/* CHAT STREAM */}
-            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-              <div className="max-w-3xl mx-auto space-y-4">
+            <div className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 ${grootBeeld ? 'py-2' : 'py-5 xl:pr-80'}`}>
+              <div className={`max-w-3xl mx-auto ${grootBeeld ? 'space-y-2' : 'space-y-4'}`} aria-live="polite">
                 {messages.map((msg) => {
                   const isUser = msg.role === 'user';
                   const hasMore = !isUser && msg.content.length > msg.short_content.length + 10;
@@ -1172,7 +1286,7 @@ export default function App() {
 
                 {/* Quick starter examples on a fresh conversation */}
                 {messages.length <= 1 && !isSending && (
-                  <div className="pt-2 grid sm:grid-cols-3 gap-2.5">
+                  <div className="grid sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => sendMessage('Geef 3 korte tips om vandaag gefocust te werken.', 'simple')}
@@ -1249,7 +1363,7 @@ export default function App() {
                 {/* Clean 1-sentence Error Card with Retry */}
                 {!aiConfigured && (
                   <div
-                    className="rounded-2xl p-4 border text-sm space-y-2"
+                    className={`rounded-2xl border ${grootBeeld ? 'px-3 py-2 text-xs' : 'p-4 text-sm space-y-2'}`}
                     style={{ backgroundColor: 'var(--lola-surface)', borderColor: '#F97316' }}
                   >
                     <p className="font-semibold">Nog één stap: koppel een gratis AI</p>
@@ -1300,6 +1414,8 @@ export default function App() {
               tasks={tasks}
               viewMode={activityViewMode}
               onViewModeChange={setActivityViewMode}
+              workflowView={settings.workflowView}
+              reducedMotion={settings.reducedMotion}
               activeTaskId={activeTaskId}
               onSelectTask={setActiveTaskId}
               selectedStep={selectedStep}
@@ -1331,7 +1447,7 @@ export default function App() {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     disabled={isSending}
-                    placeholder={isListening ? 'Lola luistert… spreek rustig door' : 'Typ een vraag of klik op Praten…'}
+                    placeholder={isListening ? 'Lola luistert… spreek rustig door' : 'Typ een vraag…'}
                     aria-label="Typ een bericht aan Lola"
                     className="w-full pl-4 pr-11 py-3.5 rounded-2xl border text-[15px]"
                     style={{
@@ -1351,24 +1467,6 @@ export default function App() {
                     </button>
                   )}
                 </div>
-
-                {/* Big Round Mic Button (>= 56px, flat icon, Spacebar shortcut) */}
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  disabled={isSending}
-                  aria-label={isListening ? 'Stop met luisteren en verstuur' : 'Praten (Spatiebalk)'}
-                  title={isListening ? 'Klik om te versturen' : 'Praten (Spatiebalk)'}
-                  className={`w-14 h-14 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer disabled:opacity-50 ${
-                    isListening ? 'animate-lola-pulse' : ''
-                  }`}
-                  style={{
-                    backgroundColor: isListening ? '#38BDF8' : 'var(--lola-accent)',
-                    color: 'var(--lola-accent-contrast)',
-                  }}
-                >
-                  {isListening ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
-                </button>
 
                 {/* Stop Button (Esc) */}
                 <button
@@ -1422,107 +1520,91 @@ export default function App() {
           </div>
         )}
 
-        {view === 'instellingen' && (
+        {view === 'instellingen' && settingsTab === 'agents' && (
           <div className="flex-1 overflow-y-auto">
-            <SettingsView
-              activeTab={settingsTab}
-              onTabChange={setSettingsTab}
-              settings={settings}
-              onUpdateSettings={handleUpdateSettings}
-              onPreviewTheme={setPreviewThemeId}
-              providers={providers}
-              onToggleProvider={handleToggleProvider}
-              onAddProvider={handleAddProvider}
-              managers={managers}
-              citrep={citrep}
-              onRunCitrepRound={handleRunCitrepRound}
-              runningCitrepRound={runningCitrepRound}
-              citrepError={citrepError}
-              autostart={autostart}
-              onToggleAutostart={handleToggleAutostart}
-              memories={memories}
-              onAddMemory={handleAddMemory}
-              onDeleteMemory={handleDeleteMemory}
-              approvals={approvals}
-              auditLogs={auditLogs}
-              onTriggerNoodstop={() => handleToggleKillSwitch(true)}
-              onTestSpeak={() => speakText('Ja, ik luister.')}
-              stemmen={nederlandseLijst}
-              gekozenStemId={stemKeuze.stem?.id ?? null}
-              stemMelding={browserStemmen.length > 0 ? stemKeuze.melding : null}
-              onKiesStem={(id) => handleUpdateSettings({ voiceId: id })}
-              onLuisterStem={(id) => speakText('Hallo, ik ben Lola. Zo klinkt deze stem.', id)}
-              taken={lolaTaken}
-              onStopTaak={handleStopTaak}
-            />
+            <Suspense fallback={<div className="p-6 text-sm" style={{ color: 'var(--lola-text-muted)' }}>Even geduld...</div>}>
+              <div className="max-w-5xl mx-auto w-full px-4 py-6 space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('thema')}
+                  className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--lola-accent)' }}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Terug naar instellingen</span>
+                </button>
+                <AgentsCitrepView
+                  citrep={citrep}
+                  onRunRound={handleRunCitrepRound}
+                  runningRound={runningCitrepRound}
+                  error={citrepError}
+                />
+              </div>
+            </Suspense>
+          </div>
+        )}
+
+        {view === 'instellingen' && settingsTab !== 'agents' && (
+          <div className="flex-1 overflow-y-auto">
+            <Suspense fallback={<div className="p-6 text-sm" style={{ color: 'var(--lola-text-muted)' }}>Even geduld...</div>}>
+              <SettingsView
+                activeTab={settingsTab}
+                onTabChange={setSettingsTab}
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+                onPreviewTheme={setPreviewThemeId}
+                providers={providers}
+                onToggleProvider={handleToggleProvider}
+                onAddProvider={handleAddProvider}
+                managers={managers}
+                citrep={citrep}
+                onRunCitrepRound={handleRunCitrepRound}
+                runningCitrepRound={runningCitrepRound}
+                citrepError={citrepError}
+                autostart={autostart}
+                onToggleAutostart={handleToggleAutostart}
+                memories={memories}
+                onAddMemory={handleAddMemory}
+                onDeleteMemory={handleDeleteMemory}
+                approvals={approvals}
+                auditLogs={auditLogs}
+                onTriggerNoodstop={() => handleToggleKillSwitch(true)}
+                onTestSpeak={() => speakText('Ja, ik luister.')}
+                stemmen={nederlandseLijst}
+                gekozenStemId={stemKeuze.stem?.id ?? null}
+                stemMelding={browserStemmen.length > 0 ? stemKeuze.melding : null}
+                onKiesStem={(id) => handleUpdateSettings({ voiceId: id })}
+                onLuisterStem={(id) => speakText('Hallo, ik ben Lola. Zo klinkt deze stem.', id)}
+                taken={lolaTaken}
+                onStopTaak={handleStopTaak}
+              />
+            </Suspense>
           </div>
         )}
       </main>
 
-      {/* BOTTOM NAVIGATION: Home · Sessies · Instellingen */}
+      </div>
+
+      {/* ONDERBALK (smal scherm) */}
       <nav
         aria-label="Hoofdnavigatie"
-        className="h-13 px-3 border-t flex items-center justify-center gap-1 sm:gap-4 shrink-0"
-        style={{
-          backgroundColor: 'var(--lola-surface)',
-          borderColor: 'var(--lola-border)',
-        }}
+        className="md:hidden h-14 px-2 border-t flex items-center justify-around shrink-0"
+        style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
       >
-        <button
-          type="button"
-          onClick={() => setView('home')}
-          aria-label="Home"
-          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
-          style={{ color: view === 'home' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
-        >
-          <Home className="w-4 h-4" />
-          <span className="hidden sm:inline">Home</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setView('sessies')}
-          aria-label="Sessies"
-          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
-          style={{ color: view === 'sessies' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
-        >
-          <MessageSquare className="w-4 h-4" />
-          <span className="hidden sm:inline">Sessies</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setView('workflow')}
-          aria-label="Workflow: wie doet wat"
-          title="Workflow: wie doet wat"
-          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
-          style={{ color: view === 'workflow' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
-        >
-          <ListChecks className="w-4 h-4" />
-          <span className="hidden sm:inline">Workflow</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setView('apps')}
-          aria-label="Apps"
-          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
-          style={{ color: view === 'apps' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
-        >
-          <AppWindow className="w-4 h-4" />
-          <span className="hidden sm:inline">Apps</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setView('instellingen')}
-          aria-label="Instellingen"
-          className="inline-flex items-center gap-2 py-2 text-sm font-medium cursor-pointer whitespace-nowrap"
-          style={{ color: view === 'instellingen' ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
-        >
-          <Settings className="w-4 h-4" />
-          <span className="hidden sm:inline">Instellingen</span>
-        </button>
+        {navItems.map(({ id, label, titel, Icoon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setView(id)}
+            aria-label={titel}
+            aria-current={view === id ? 'page' : undefined}
+            className="inline-flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+            style={{ color: view === id ? 'var(--lola-accent)' : 'var(--lola-text-muted)' }}
+          >
+            <Icoon className="w-5 h-5" />
+            <span>{label}</span>
+          </button>
+        ))}
       </nav>
     </div>
   );

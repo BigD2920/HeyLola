@@ -1,11 +1,20 @@
 import React from 'react';
-import { ChevronRight, Clock, Cpu, X, Check, AlertTriangle, RotateCcw } from 'lucide-react';
-import type { ApprovalRecord, StepStatus, TaskRecord, WorkflowStep } from '../types';
+import { ArrowRight, ChevronRight, Clock, Cpu, X, Check, AlertTriangle, RotateCcw } from 'lucide-react';
+import type { ApprovalRecord, StepStatus, TaskRecord, WorkflowStep, WorkflowWeergave } from '../types';
+import {
+  STAP_STATUS_META,
+  beschrijfStapVoorSchermlezer,
+  echteStappen,
+  heeftAnimatie,
+  normaliseerWorkflowWeergave,
+} from '../workflow-weergave';
 
 interface WorkflowActivityProps {
   tasks: TaskRecord[];
   viewMode: 'lijst' | 'stroom';
   onViewModeChange: (mode: 'lijst' | 'stroom') => void;
+  workflowView?: WorkflowWeergave;
+  reducedMotion?: boolean;
   activeTaskId: number | null;
   onSelectTask: (taskId: number) => void;
   selectedStep: WorkflowStep | null;
@@ -16,22 +25,7 @@ interface WorkflowActivityProps {
   isBusy: boolean;
 }
 
-const STATUS_META: Record<StepStatus, { color: string; label: string; pulse?: boolean }> = {
-  waiting: { color: '#64748B', label: 'Wacht' },
-  busy: { color: '#38BDF8', label: 'Bezig', pulse: true },
-  done: { color: '#22C55E', label: 'Klaar' },
-  approval: { color: '#F97316', label: 'Goedkeuring' },
-  error: { color: '#EF4444', label: 'Mislukt' },
-};
-
-const COLUMNS: WorkflowStep['column'][] = [
-  'Jij',
-  'Router',
-  'Management',
-  'Werkers',
-  'Controle',
-  'Antwoord',
-];
+const STATUS_META = STAP_STATUS_META;
 
 function formatShortTime(iso: string): string {
   try {
@@ -45,6 +39,8 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
   tasks,
   viewMode,
   onViewModeChange,
+  workflowView,
+  reducedMotion = false,
   activeTaskId,
   onSelectTask,
   selectedStep,
@@ -56,6 +52,8 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
 }) => {
   const activeTask = tasks.find((t) => t.id === activeTaskId) || tasks[0] || null;
   const visibleRows = tasks.slice(0, 5);
+  const actieveWeergave = normaliseerWorkflowWeergave(workflowView);
+  const echteTaskStappen = activeTask ? echteStappen(activeTask.steps) : [];
 
   const flowStyle =
     typeof document !== 'undefined'
@@ -79,7 +77,10 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
           </span>
           {isBusy && (
             <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: '#38BDF8' }}>
-              <span className="w-2 h-2 rounded-full bg-sky-400 animate-lola-pulse" />
+              <span
+                className={`w-2 h-2 rounded-full bg-sky-400 ${heeftAnimatie('busy', reducedMotion) ? 'animate-lola-pulse' : ''}`}
+                aria-hidden="true"
+              />
               <span>Bezig met verwerken…</span>
             </span>
           )}
@@ -118,7 +119,7 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
               color: viewMode === 'stroom' ? 'var(--lola-accent-contrast)' : 'var(--lola-text-muted)',
             }}
           >
-            Stroom
+            Kaartketen
           </button>
         </div>
       </div>
@@ -134,6 +135,7 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
             visibleRows.map((task) => {
               const meta = STATUS_META[task.status] || STATUS_META.waiting;
               const words = task.title.split(/\s+/).slice(0, 4).join(' ');
+              const taskStappen = echteStappen(task.steps);
               return (
                 <li key={task.id}>
                   <button
@@ -141,8 +143,8 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
                     onClick={() => {
                       onSelectTask(task.id);
                       onViewModeChange('stroom');
-                      if (task.steps.length > 0) {
-                        onSelectStep(task.steps[task.steps.length - 1]);
+                      if (taskStappen.length > 0) {
+                        onSelectStep(taskStappen[taskStappen.length - 1]);
                       }
                     }}
                     className="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-left transition-colors hover:opacity-90 cursor-pointer"
@@ -150,7 +152,7 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.pulse ? 'animate-lola-pulse' : ''}`}
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${heeftAnimatie(task.status, reducedMotion) ? 'animate-lola-pulse' : ''}`}
                         style={{ backgroundColor: meta.color }}
                         aria-hidden="true"
                       />
@@ -175,17 +177,17 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
         </ul>
       )}
 
-      {/* STROOM VIEW: 6-column card chain Jij → Router → Management → Werkers → Controle → Antwoord */}
+      {/* KAARTKETEN VIEW (#541): alleen stappen die echt gebeurd zijn, met echte AI en status */}
       {viewMode === 'stroom' && (
-        <div className="px-4 pb-3 space-y-2.5">
-          {activeTask ? (
+        <div className="px-3 sm:px-4 pb-3 space-y-2.5" data-workflow-view={actieveWeergave}>
+          {activeTask && echteTaskStappen.length > 0 ? (
             <>
-              <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center justify-between gap-2 text-xs flex-wrap">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-medium truncate" style={{ color: 'var(--lola-text)' }}>
                     {activeTask.title}
                   </span>
-                  <span style={{ color: 'var(--lola-text-muted)' }}>
+                  <span className="shrink-0" style={{ color: 'var(--lola-text-muted)' }}>
                     · {activeTask.route_type === 'denktank' ? 'Denktank' : activeTask.route_type === 'big_work' ? 'Groot werk' : 'Direct'}
                   </span>
                 </div>
@@ -213,26 +215,26 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
               </div>
 
               <ol
-                aria-label="Werkstroom stappenketen"
-                className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"
+                role="list"
+                aria-label="Werkstroom kaartketen"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 list-none p-0 m-0"
               >
-                {COLUMNS.map((col) => {
-                  const step = activeTask.steps.find((s) => s.column === col);
-                  const status: StepStatus = step ? step.status : 'waiting';
-                  const meta = STATUS_META[status];
-                  const isSelected = selectedStep?.id && step?.id === selectedStep.id;
+                {echteTaskStappen.map((step, idx) => {
+                  const status: StepStatus = step.status;
+                  const meta = STATUS_META[status] || STATUS_META.waiting;
+                  const isSelected = Boolean(selectedStep?.id && step.id === selectedStep.id);
                   const cardRadius =
                     flowStyle === 'nature' ? '16px' : flowStyle === 'hud' ? '4px' : '10px';
+                  const ariaLabel = beschrijfStapVoorSchermlezer(step, idx, echteTaskStappen.length);
 
                   return (
-                    <li key={col}>
+                    <li key={step.id || `${step.column}-${idx}`} className="flex items-stretch gap-1.5 min-w-0">
                       <button
                         type="button"
-                        disabled={!step}
-                        onClick={() => step && onSelectStep(isSelected ? null : step)}
-                        className={`w-full text-left p-2.5 border transition-all ${
-                          step ? 'cursor-pointer hover:opacity-95' : 'opacity-45 cursor-default'
-                        }`}
+                        aria-label={ariaLabel}
+                        aria-pressed={isSelected}
+                        onClick={() => onSelectStep(isSelected ? null : step)}
+                        className="w-full min-w-0 text-left p-2.5 border transition-colors cursor-pointer hover:opacity-95"
                         style={{
                           borderRadius: cardRadius,
                           backgroundColor: 'var(--lola-bg)',
@@ -245,29 +247,39 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
                                 : 'var(--lola-border)',
                         }}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-[11px] font-medium" style={{ color: 'var(--lola-text-muted)' }}>
-                            {col}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium truncate" style={{ color: 'var(--lola-text-muted)' }}>
+                            {idx + 1}. {step.column}
                           </span>
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${meta.pulse ? 'animate-lola-pulse' : ''}`}
-                            style={{ backgroundColor: meta.color }}
-                            title={meta.label}
-                          />
+                          <span className="inline-flex items-center gap-1 shrink-0 text-[11px]" style={{ color: meta.color }}>
+                            <span
+                              className={`w-2 h-2 rounded-full ${heeftAnimatie(status, reducedMotion) ? 'animate-lola-pulse' : ''}`}
+                              style={{ backgroundColor: meta.color }}
+                              aria-hidden="true"
+                            />
+                            <span>{meta.label}</span>
+                          </span>
                         </div>
                         <p
                           className="mt-1 text-xs font-semibold truncate"
                           style={{ color: 'var(--lola-text)' }}
                         >
-                          {step ? step.label : 'Overgeslagen'}
+                          {step.label}
                         </p>
                         <p
                           className="mt-0.5 text-[11px] truncate font-mono-tabular"
                           style={{ color: 'var(--lola-text-muted)' }}
                         >
-                          {step ? `${step.durationMs} ms · ${meta.label}` : '—'}
+                          {step.who} · {step.durationMs} ms
                         </p>
                       </button>
+                      {idx < echteTaskStappen.length - 1 && (
+                        <ArrowRight
+                          className="hidden lg:block w-3.5 h-3.5 self-center shrink-0"
+                          style={{ color: 'var(--lola-text-muted)' }}
+                          aria-hidden="true"
+                        />
+                      )}
                     </li>
                   );
                 })}
@@ -275,7 +287,7 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
             </>
           ) : (
             <p className="text-xs py-2" style={{ color: 'var(--lola-text-muted)' }}>
-              Nog geen stroom beschikbaar.
+              Nog geen echte stappen uitgevoerd.
             </p>
           )}
 

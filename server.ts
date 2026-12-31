@@ -1,3 +1,5 @@
+import { foutAfhandeling, vangAsync } from './server/fouten';
+import { schoon } from './server/logfilter';
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
@@ -61,6 +63,12 @@ function keurInstellingen(
       if (typeof bron[veld] !== 'boolean') return fout(veld, 'moet aan of uit zijn');
       uit[veld] = bron[veld];
     }
+  }
+  if ('workflowView' in bron) {
+    if (bron.workflowView !== 'kaartketen' && bron.workflowView !== 'cirkel' && bron.workflowView !== 'tijdlijn') {
+      return fout('workflowView', 'moet kaartketen, cirkel of tijdlijn zijn');
+    }
+    uit.workflowView = bron.workflowView;
   }
   if ('voiceSpeed' in bron) {
     if (!isGetal(bron.voiceSpeed) || bron.voiceSpeed < 0.5 || bron.voiceSpeed > 2) {
@@ -154,6 +162,7 @@ async function verrijkSettings(settings: ReturnType<typeof getSettings>) {
 
 async function startServer() {
   const app = express();
+  vangAsync(app);
   const PORT = Number(process.env.PORT) || 3000;
 
   // Alleen op deze computer bereikbaar, tenzij HOST anders zegt. Google AI Studio zet
@@ -259,7 +268,7 @@ async function startServer() {
       const result = await handleChatTurn(sessionId, prompt, forceMode);
       res.json(result);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Er ging iets mis bij het verwerken van je vraag.';
+      const message = err instanceof Error ? schoon(err.message) : 'Er ging iets mis bij het verwerken van je vraag.';
       res.status(500).json({ error: message });
     }
   });
@@ -269,7 +278,11 @@ async function startServer() {
   });
 
   app.get('/api/programmas', async (_req, res) => {
-    res.json({ programmas: await taakKoppeling.programmas() });
+    try {
+      res.json({ programmas: await taakKoppeling.programmas() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Programma\'s konden niet worden gelezen.' });
+    }
   });
 
   app.get('/api/taken', (_req, res) => {
@@ -315,7 +328,7 @@ async function startServer() {
       }
       res.status(201).json(besluit);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'App kon niet worden aangevraagd.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'App kon niet worden aangevraagd.' });
     }
   });
 
@@ -332,7 +345,7 @@ async function startServer() {
       }
       res.status(201).json(besluit);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Wijziging kon niet worden aangevraagd.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'Wijziging kon niet worden aangevraagd.' });
     }
   });
 
@@ -359,7 +372,7 @@ async function startServer() {
       if (besluit.soort === 'nooit') return res.status(400).json(besluit);
       res.status(201).json(besluit);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Taak kon niet worden gemaakt.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'Taak kon niet worden gemaakt.' });
     }
   });
 
@@ -368,7 +381,7 @@ async function startServer() {
       const taak = await taakKoppeling.stopTaak(req.params.id);
       res.json({ ok: true, taak });
     } catch (err) {
-      const bericht = err instanceof Error ? err.message : 'Taak kon niet worden gestopt.';
+      const bericht = err instanceof Error ? schoon(err.message) : 'Taak kon niet worden gestopt.';
       res.status(bericht === 'Taak niet gevonden.' ? 404 : 409).json({ error: bericht });
     }
   });
@@ -406,7 +419,7 @@ async function startServer() {
       const round = await voerRondeUit('handmatig');
       res.json({ ok: true, round, citrep: getCitrepData() });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Citrep-ronde mislukt.';
+      const message = err instanceof Error ? schoon(err.message) : 'Citrep-ronde mislukt.';
       res.status(500).json({ error: message });
     }
   });
@@ -423,7 +436,12 @@ async function startServer() {
     }
     const decision: 'approved' | 'rejected' = gekozen;
 
-    const taakBesluit = await taakKoppeling.goedkeur(id, decision);
+    let taakBesluit: Awaited<ReturnType<typeof taakKoppeling.goedkeur>>;
+    try {
+      taakBesluit = await taakKoppeling.goedkeur(id, decision);
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Goedkeuring kon niet worden verwerkt.' });
+    }
     if (taakBesluit.behandeld) {
       if (!taakBesluit.ok) {
         return res.status(400).json({ error: taakBesluit.reden || 'Goedkeuring geweigerd.', approvals: getApprovals() });
@@ -600,15 +618,23 @@ async function startServer() {
   });
 
   app.get('/api/settings', async (_req, res) => {
-    res.json({ settings: await verrijkSettings(getSettings()) });
+    try {
+      res.json({ settings: await verrijkSettings(getSettings()) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Instellingen konden niet worden gelezen.' });
+    }
   });
 
   app.put('/api/settings', async (req, res) => {
     const gekeurd = keurInstellingen(req.body);
     if (!gekeurd.ok) return res.status(400).json({ error: gekeurd.fout });
-    const updated = await verrijkSettings(saveSettings(gekeurd.waarde));
-    taakKoppeling.start();
-    res.json({ settings: updated });
+    try {
+      const updated = await verrijkSettings(saveSettings(gekeurd.waarde));
+      taakKoppeling.start();
+      res.json({ settings: updated });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Instellingen konden niet worden bewaard.' });
+    }
   });
 
   app.post('/api/autostart', (req, res) => {
@@ -618,7 +644,7 @@ async function startServer() {
       appendAudit('autostart', 'gebruiker', enabled ? 'AAN' : 'UIT', 'Automatisch opstarten met Windows');
       res.json({ autostart });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Automatisch opstarten lukt niet.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'Automatisch opstarten lukt niet.' });
     }
   });
 
@@ -672,6 +698,8 @@ async function startServer() {
   });
 
   // ── Vite dev middleware vs production dist ──
+  app.use(foutAfhandeling);
+
   if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--productie')) {
     // Alleen tijdens ontwikkelen: de productieversie heeft Vite niet nodig (en een installer dus ook niet).
     const { createServer: createViteServer } = await import('vite');
@@ -722,6 +750,20 @@ async function startServer() {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
     const lan = koppelAdres();
     if (lan) console.log(`Voor een gekoppelde gsm: ${lan}/gsm`);
+  });
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Poort ${PORT} is al in gebruik. Sluit het andere programma of kies een andere poort.`);
+    } else {
+      console.error(`De server kon niet starten: ${err.message}`);
+    }
+    taakKoppeling.stop();
+    stopAchtergrond();
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', (reden) => {
+    console.error('Onverwachte fout in de achtergrond:', schoon(reden instanceof Error ? reden.message : String(reden)));
   });
 
   const sluitAf = () => {

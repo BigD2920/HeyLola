@@ -32,6 +32,7 @@ import type { NederlandseStem } from '../stemmen';
 import { AgentsCitrepView } from './AgentsCitrepView';
 import { GsmView } from './GsmView';
 import { SkillsView } from './SkillsView';
+import { WORKFLOW_WEERGAVE_OPTIES, normaliseerWorkflowWeergave } from '../workflow-weergave';
 
 export type SettingsTab =
   | 'thema'
@@ -266,6 +267,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <span>Keeshond-mascotte tonen</span>
               </label>
+            </div>
+
+            {/* Workflow view switcher (#541) */}
+            <div
+              className="rounded-2xl p-4 border space-y-2.5"
+              style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
+            >
+              <div>
+                <div className="font-semibold text-sm">Werkstroom-weergave</div>
+                <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
+                  Kies hoe de activiteitenbalk echte stappen toont. Cirkel en Tijdlijn volgen in aparte PR's.
+                </p>
+              </div>
+              <div role="radiogroup" aria-label="Werkstroom-weergave" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {WORKFLOW_WEERGAVE_OPTIES.map((optie) => {
+                  const actief = normaliseerWorkflowWeergave(settings.workflowView) === optie.id;
+                  return (
+                    <button
+                      key={optie.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={actief}
+                      disabled={!optie.beschikbaar}
+                      onClick={() => optie.beschikbaar && onUpdateSettings({ workflowView: optie.id })}
+                      className={`p-2.5 rounded-xl border text-left transition-colors ${
+                        optie.beschikbaar ? 'cursor-pointer hover:opacity-95' : 'opacity-50 cursor-not-allowed'
+                      }`}
+                      style={{
+                        backgroundColor: 'var(--lola-bg)',
+                        borderColor: actief ? 'var(--lola-accent)' : 'var(--lola-border)',
+                      }}
+                    >
+                      <div className="text-xs font-semibold" style={{ color: 'var(--lola-text)' }}>
+                        {optie.naam}
+                      </div>
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
+                        {optie.uitleg}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* 11 Style Themes */}
