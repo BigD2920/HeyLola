@@ -1,7 +1,7 @@
 {
- "tijd": 1798690925644,
+ "tijd": 1798691525253,
  "pct": 100,
- "klaar": 17,
+ "klaar": 18,
  "totaal": 21,
  "stappen": [
   {
@@ -118,17 +118,17 @@
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
-   "zin": "wordt nagekeken",
-   "p": 85,
-   "fase": 3,
-   "wie": "nemotron-vl"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "18: snel standaardmodel (#613)",
-   "zin": "wordt nagekeken",
+   "zin": "wordt gebouwd",
    "p": 85,
-   "fase": 3,
-   "wie": "kilo-open"
+   "fase": 1,
+   "wie": "gemini-licht"
   },
   {
    "naam": "19: eigen icoon en app-manifest (#614)",
@@ -139,10 +139,10 @@
   },
   {
    "naam": "20: starten als eigen venster (#614)",
-   "zin": "wacht op een vrije AI",
-   "p": 25,
-   "fase": 0,
-   "wie": ""
+   "zin": "terug voor verbetering, ronde 1",
+   "p": 85,
+   "fase": 1,
+   "wie": "gemini-licht"
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
