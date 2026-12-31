@@ -1,5 +1,5 @@
 {
- "tijd": 1798690023775,
+ "tijd": 1798690925644,
  "pct": 100,
  "klaar": 17,
  "totaal": 21,
@@ -118,17 +118,17 @@
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
-   "zin": "wacht op een vrije AI",
+   "zin": "wordt nagekeken",
    "p": 85,
-   "fase": 0,
-   "wie": ""
+   "fase": 3,
+   "wie": "nemotron-vl"
   },
   {
    "naam": "18: snel standaardmodel (#613)",
-   "zin": "wacht op een vrije AI",
+   "zin": "wordt nagekeken",
    "p": 85,
-   "fase": 0,
-   "wie": ""
+   "fase": 3,
+   "wie": "kilo-open"
   },
   {
    "naam": "19: eigen icoon en app-manifest (#614)",
