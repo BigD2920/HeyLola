@@ -44,3 +44,8 @@ Altijd: geen pull request, niets op `main` of `ploeg/samen`, niets betaalds, gee
 | x-5b-uitdelen | Foutenjacht Stap 5b: taken uitdelen | 5b-uitdelen | `tests/extra-5b-uitdelen.test.ts` |
 | x-5c-koppelen | Foutenjacht Stap 5c: alles aan Lola koppelen | 5c-koppelen | `tests/extra-5c-koppelen.test.ts` |
 | x-7-meekijken | Foutenjacht Stap 7: meekijken | 7-meekijken | `tests/extra-7-meekijken.test.ts` |
+| 13-db | Stap 13: database wacht netjes (#596) | niets | `server/db.ts` `tests/13-db.test.ts` |
+| 14-indexen | Stap 14: snellere takenlijst (#596) | niets | `server/taken.ts` `tests/14-indexen.test.ts` |
+| 15-logfilter | Stap 15: geheimen uit de logs (#596) | niets | `server/logfilter.ts` `tests/15-logfilter.test.ts` |
+| 16-scherm | Stap 16: sneller en toegankelijker scherm (#597) | niets | `src/App.tsx` |
+| 17-kaarten | Stap 17: gegevens voor de kaartketen (#541) | niets | `src/kaartketen.ts` `tests/17-kaarten.test.ts` |
