@@ -1,8 +1,8 @@
 {
- "tijd": 1798727230852,
+ "tijd": 1798727822593,
  "pct": 100,
  "klaar": 20,
- "totaal": 21,
+ "totaal": 22,
  "stappen": [
   {
    "naam": "1: AI-programma starten",
@@ -146,10 +146,17 @@
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
-   "zin": "terug voor verbetering, ronde 1",
+   "zin": "wordt gebouwd",
    "p": 60,
    "fase": 1,
-   "wie": "kilo-auto"
+   "wie": "particle"
+  },
+  {
+   "naam": "7b: tijd en limietmelding bij meekijken",
+   "zin": "wordt nagekeken",
+   "p": 75,
+   "fase": 3,
+   "wie": "wacht op vrije nakijker"
   }
  ]
 }
