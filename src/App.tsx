@@ -265,13 +265,14 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [view, refreshAll]);
 
-  // Houd 'Nu bezig' op Home actueel (alleen de taken, de chat blijft ongemoeid).
+  // Houd 'Nu bezig' op Home actueel (taken en goedkeuringen, de chat blijft ongemoeid).
   useEffect(() => {
     if (view !== 'home') return;
     const timer = window.setInterval(async () => {
       try {
-        const res = await fetch('/api/taken');
+        const [res, appr] = await Promise.all([fetch('/api/taken'), fetch('/api/approvals')]);
         if (res.ok) setLolaTaken((await res.json()).taken || []);
+        if (appr.ok) setApprovals((await appr.json()).approvals || []);
       } catch {
         // laat de lijst staan
       }

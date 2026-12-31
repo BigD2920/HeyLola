@@ -1,3 +1,5 @@
+import { foutAfhandeling, vangAsync } from './server/fouten';
+import { schoon } from './server/logfilter';
 import 'dotenv/config';
 import express from 'express';
 import os from 'node:os';
@@ -152,6 +154,7 @@ async function verrijkSettings(settings: ReturnType<typeof getSettings>) {
 
 async function startServer() {
   const app = express();
+  vangAsync(app);
   const PORT = Number(process.env.PORT) || 3000;
 
   // Alleen op deze computer bereikbaar, tenzij HOST anders zegt. Google AI Studio zet
@@ -248,7 +251,7 @@ async function startServer() {
       const result = await handleChatTurn(sessionId, prompt, forceMode);
       res.json(result);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Er ging iets mis bij het verwerken van je vraag.';
+      const message = err instanceof Error ? schoon(err.message) : 'Er ging iets mis bij het verwerken van je vraag.';
       res.status(500).json({ error: message });
     }
   });
@@ -261,7 +264,7 @@ async function startServer() {
     try {
       res.json({ programmas: await taakKoppeling.programmas() });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Programma\'s konden niet worden gelezen.' });
+      res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Programma\'s konden niet worden gelezen.' });
     }
   });
 
@@ -289,7 +292,7 @@ async function startServer() {
       }
       res.status(201).json(besluit);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'App kon niet worden aangevraagd.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'App kon niet worden aangevraagd.' });
     }
   });
 
@@ -306,7 +309,7 @@ async function startServer() {
       }
       res.status(201).json(besluit);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Wijziging kon niet worden aangevraagd.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'Wijziging kon niet worden aangevraagd.' });
     }
   });
 
@@ -333,7 +336,7 @@ async function startServer() {
       if (besluit.soort === 'nooit') return res.status(400).json(besluit);
       res.status(201).json(besluit);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Taak kon niet worden gemaakt.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'Taak kon niet worden gemaakt.' });
     }
   });
 
@@ -342,7 +345,7 @@ async function startServer() {
       const taak = await taakKoppeling.stopTaak(req.params.id);
       res.json({ ok: true, taak });
     } catch (err) {
-      const bericht = err instanceof Error ? err.message : 'Taak kon niet worden gestopt.';
+      const bericht = err instanceof Error ? schoon(err.message) : 'Taak kon niet worden gestopt.';
       res.status(bericht === 'Taak niet gevonden.' ? 404 : 409).json({ error: bericht });
     }
   });
@@ -380,7 +383,7 @@ async function startServer() {
       const round = await voerRondeUit('handmatig');
       res.json({ ok: true, round, citrep: getCitrepData() });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Citrep-ronde mislukt.';
+      const message = err instanceof Error ? schoon(err.message) : 'Citrep-ronde mislukt.';
       res.status(500).json({ error: message });
     }
   });
@@ -401,7 +404,7 @@ async function startServer() {
     try {
       taakBesluit = await taakKoppeling.goedkeur(id, decision);
     } catch (err) {
-      return res.status(500).json({ error: err instanceof Error ? err.message : 'Goedkeuring kon niet worden verwerkt.' });
+      return res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Goedkeuring kon niet worden verwerkt.' });
     }
     if (taakBesluit.behandeld) {
       if (!taakBesluit.ok) {
@@ -582,7 +585,7 @@ async function startServer() {
     try {
       res.json({ settings: await verrijkSettings(getSettings()) });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Instellingen konden niet worden gelezen.' });
+      res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Instellingen konden niet worden gelezen.' });
     }
   });
 
@@ -594,7 +597,7 @@ async function startServer() {
       taakKoppeling.start();
       res.json({ settings: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Instellingen konden niet worden bewaard.' });
+      res.status(500).json({ error: err instanceof Error ? schoon(err.message) : 'Instellingen konden niet worden bewaard.' });
     }
   });
 
@@ -605,7 +608,7 @@ async function startServer() {
       appendAudit('autostart', 'gebruiker', enabled ? 'AAN' : 'UIT', 'Automatisch opstarten met Windows');
       res.json({ autostart });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Automatisch opstarten lukt niet.' });
+      res.status(400).json({ error: err instanceof Error ? schoon(err.message) : 'Automatisch opstarten lukt niet.' });
     }
   });
 
@@ -655,6 +658,8 @@ async function startServer() {
   });
 
   // ── Vite dev middleware vs production dist ──
+  app.use(foutAfhandeling);
+
   if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--productie')) {
     // Alleen tijdens ontwikkelen: de productieversie heeft Vite niet nodig (en een installer dus ook niet).
     const { createServer: createViteServer } = await import('vite');
@@ -706,7 +711,7 @@ async function startServer() {
   });
 
   process.on('unhandledRejection', (reden) => {
-    console.error('Onverwachte fout in de achtergrond:', reden instanceof Error ? reden.message : String(reden));
+    console.error('Onverwachte fout in de achtergrond:', schoon(reden instanceof Error ? reden.message : String(reden)));
   });
 
   const sluitAf = () => {
