@@ -381,30 +381,6 @@
     ],
     "test": true
   },
-  "21-desktop": {
-    "naam": "Stap 21: desktopindeling (#614)",
-    "titel": "feat: indeling als desktopprogramma (#614)",
-    "na": [
-      "19-icoon"
-    ],
-    "mag": [
-      "^src/(App\\.tsx|index\\.css)$"
-    ],
-    "test": false
-  },
-  "22-ketenscherm": {
-    "naam": "Stap 22: kaartketen op het scherm (#541)",
-    "titel": "feat: workflow tonen als kaartketen (#541)",
-    "na": [
-      "17-kaarten",
-      "21-desktop"
-    ],
-    "mag": [
-      "^src/components/(WorkflowActivity|KaartKeten)\\.tsx$",
-      "^src/App\\.tsx$"
-    ],
-    "test": false
-  },
   "23-antigravity": {
     "naam": "Stap 23: Antigravity op stoel 2 (#521)",
     "titel": "feat: Antigravity als controle op stoel 2, standaard uit (#521)",
