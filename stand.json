@@ -1,6 +1,6 @@
 {
- "tijd": 1798680468228,
- "pct": 96.9,
+ "tijd": 1798681323267,
+ "pct": 98.8,
  "klaar": 12,
  "totaal": 13,
  "stappen": [
@@ -90,10 +90,10 @@
   },
   {
    "naam": "9: stresstest",
-   "zin": "wordt getest",
-   "p": 60,
-   "fase": 2,
-   "wie": "perplexity"
+   "zin": "wordt nagekeken",
+   "p": 85,
+   "fase": 3,
+   "wie": "gemini"
   }
  ]
 }
