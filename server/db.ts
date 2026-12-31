@@ -227,32 +227,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   language: 'nl-BE',
   activeProject: 'Persoonlijk',
   projects: ['Persoonlijk', 'Sollicitaties', 'Huis & Admin'],
-  skills: [
-    {
-      id: 'samenvatten',
-      name: 'Kort samenvatten',
-      description: 'Vat lange teksten en vergaderingen samen in maximaal 4 regels.',
-      enabled: false,
-    },
-    {
-      id: 'denktank',
-      name: 'Denktank vergelijker',
-      description: 'Zet 3 AI-perspectieven naast elkaar en maakt één Nederlands overzicht.',
-      enabled: false,
-    },
-    {
-      id: 'concept-mail',
-      name: 'Veilige concept-mail',
-      description: 'Schrijft een concept-mail maar wacht altijd op jouw goedkeuring vóór verzenden.',
-      enabled: false,
-    },
-    {
-      id: 'planning',
-      name: 'Stappenplan & risico-check',
-      description: 'Splits grote opdrachten op via Stoel 1 (plan) en Stoel 2 (verdelen).',
-      enabled: false,
-    },
-  ],
+  skills: [],
   managerInstelling: { enabled: false, dagMaximum: 10 },
   werkmap: null,
   programmas: STANDAARD_PROGRAMMAS.map((p) => ({ ...p })),
@@ -450,20 +425,11 @@ seedIfEmpty();
 
 // ── Query helpers ──
 
-/**
- * De skills zijn nog niet gebouwd: het scherm zet ze hard op uit. De server zegt
- * hetzelfde, ook als een oude bewaarde instelling "aan" zei. Zo kan /api/status
- * nooit iets beloven wat er niet is.
- */
-function metSkillsUit(instellingen: LolaSettings): LolaSettings {
-  return { ...instellingen, skills: (instellingen.skills ?? []).map((s) => ({ ...s, enabled: false })) };
-}
-
 export function getSettings(): LolaSettings {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'app_settings'").get() as { value: string } | undefined;
   if (!row) return { ...DEFAULT_SETTINGS };
   try {
-    return metSkillsUit({ ...DEFAULT_SETTINGS, ...(JSON.parse(row.value) as Partial<LolaSettings>) });
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(row.value) as Partial<LolaSettings>) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -499,10 +465,9 @@ export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
       };
     });
   }
-  const eerlijk = metSkillsUit(merged);
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(eerlijk));
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(merged));
   appendAudit('settings_update', 'gebruiker', 'OK', `Instellingen bijgewerkt: ${Object.keys(partial).join(', ')}`);
-  return eerlijk;
+  return merged;
 }
 
 function normaliseerMaximum(gegeven: number | undefined): number {
