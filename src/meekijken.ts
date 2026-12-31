@@ -52,7 +52,7 @@ function formatDuur(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return 'onbekend';
   if (ms < 60_000) return 'minder dan een minuut';
   const minuten = Math.floor(ms / 60_000);
-  if (minuten < 60) return `${minuten} minu${minuten === 1 ? 'et' : 'uten'}`;
+  if (minuten < 60) return `${minuten} ${minuten === 1 ? 'minuut' : 'minuten'}`;
   const uren = Math.floor(minuten / 60);
   if (uren < 24) {
     const rest = minuten % 60;
@@ -60,7 +60,8 @@ function formatDuur(ms: number): string {
   }
   const dagen = Math.floor(uren / 24);
   const restUren = uren % 24;
-  return restUren === 0 ? `${dagen} dag${dagen === 1 ? '' : 'en'}` : `${dagen} dagen ${restUren} uur`;
+  const dagTekst = `${dagen} ${dagen === 1 ? 'dag' : 'dagen'}`;
+  return restUren === 0 ? dagTekst : `${dagTekst} ${restUren} uur`;
 }
 
 function maakLimiet(limiet: MeekijkenLimiet): MeekijkenLimiet {
@@ -193,22 +194,6 @@ export function maakAntwoord(lijst: MeekijkenLijst, vraag: VraagWorkflow = 'wie'
   if (vraag === 'waar') {
     if (lijst.taken.length === 0) {
       zinnen.push('Er staat geen taak in de tabel.');
-    } else if (zonder.length > 0) {
-      const namen = zonder
-        .slice(0, 3)
-        .map((limiet) => limiet.naam)
-        .join(', ');
-      const rest = zonder.length - Math.min(zonder.length, 3);
-      const tijden = zonder
-        .map((limiet) => (limiet.tot ? Date.parse(limiet.tot) : Number.NaN))
-        .filter((tijd) => Number.isFinite(tijd));
-      const eerst = tijden.length > 0 ? new Date(Math.min(...tijden)) : null;
-      const wie = rest > 0 ? `${namen} en nog ${rest}` : namen;
-      zinnen.push(
-        `${wie} ${zonder.length === 1 ? 'zit' : 'zitten'} zonder verbruik${
-          eerst ? `, de eerstvolgende gratis om ${formatTijd(eerst)}` : ''
-        }.`
-      );
     }
   } else if (actief.length > 0) {
     zinnen.push(`Aan het werk: ${korteWerkzaamheid(actief)}.`);
