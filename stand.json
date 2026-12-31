@@ -1,5 +1,5 @@
 {
- "tijd": 1798735323641,
+ "tijd": 1798736823094,
  "pct": 100,
  "klaar": 21,
  "totaal": 22,
@@ -146,10 +146,10 @@
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
-   "zin": "wacht op een vrije AI",
+   "zin": "wordt getest",
    "p": 85,
-   "fase": 0,
-   "wie": ""
+   "fase": 2,
+   "wie": "particle"
   },
   {
    "naam": "7b: tijd en limietmelding bij meekijken",
