@@ -1,5 +1,5 @@
 {
- "tijd": 1798698125806,
+ "tijd": 1798726623489,
  "pct": 100,
  "klaar": 20,
  "totaal": 21,
@@ -146,10 +146,10 @@
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
-   "zin": "wacht op een vrije AI",
+   "zin": "wordt gebouwd",
    "p": 55,
-   "fase": 0,
-   "wie": ""
+   "fase": 1,
+   "wie": "kilo-auto"
   }
  ]
 }
