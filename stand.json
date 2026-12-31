@@ -1,7 +1,7 @@
 {
- "tijd": 1798634822127,
- "pct": 91.2,
- "klaar": 11,
+ "tijd": 1798680468228,
+ "pct": 96.9,
+ "klaar": 12,
  "totaal": 13,
  "stappen": [
   {
@@ -83,17 +83,17 @@
   },
   {
    "naam": "12: tabblad met je apps",
-   "zin": "wordt nagekeken",
-   "p": 85,
-   "fase": 3,
-   "wie": "wacht op vrije nakijker"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "9: stresstest",
-   "zin": "nog niet begonnen",
-   "p": 0,
-   "fase": 0,
-   "wie": ""
+   "zin": "wordt getest",
+   "p": 60,
+   "fase": 2,
+   "wie": "perplexity"
   }
  ]
 }
