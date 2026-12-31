@@ -898,7 +898,7 @@ export default function App() {
 
   // Grote Lola bij een vers gesprek of tijdens het luisteren; anders een smalle strook zodat de chat ruimte houdt.
   const grootBeeld =
-    (messages.length <= 1 || isListening) && !chatError && aiConfigured && pendingApprovals.length === 0 && !showMascotStatusBar;
+    (messages.length <= 1 || isListening) && !chatError && pendingApprovals.length === 0 && !showMascotStatusBar;
 
   const navItems = [
     { id: 'home' as const, label: 'Home', titel: 'Home', Icoon: Home },
@@ -1034,14 +1034,14 @@ export default function App() {
       <main className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {view === 'home' && (
           <div className="flex-1 min-h-0 flex flex-col">
-            <NuBezig verwerkt={isSending} goedkeuringen={pendingApprovals} taken={lolaTaken} />
+            <NuBezig compact={!grootBeeld} verwerkt={isSending} goedkeuringen={pendingApprovals} taken={lolaTaken} />
 
             {/* LOLA: houding, toestand, golfvorm en microfoon */}
             <section
               aria-label="Lola"
               className={
                 grootBeeld
-                  ? 'shrink-0 flex flex-col items-center text-center px-4 pt-4 sm:pt-6 pb-2 gap-2 sm:gap-3'
+                  ? 'shrink-0 flex flex-col items-center text-center px-4 pt-3 pb-1 gap-1.5'
                   : 'shrink-0 flex items-center gap-3 px-4 sm:px-6 py-2.5 border-b xl:pr-80'
               }
               style={{ borderColor: 'var(--lola-border)' }}
@@ -1049,18 +1049,18 @@ export default function App() {
               {settings.showMascot && (
                 <KeeshondMascot
                   state={mascotState}
-                  size={grootBeeld ? 'clamp(112px, 26vh, 240px)' : 64}
+                  size={grootBeeld ? 'clamp(88px, 15vh, 240px)' : 64}
                   onClick={() => setShowMascotStatusBar((v) => !v)}
                 />
               )}
               <div className={grootBeeld ? '' : 'min-w-0'}>
                 <h1
-                  className={`font-display font-bold tracking-tight ${grootBeeld ? 'text-3xl sm:text-5xl' : 'text-base truncate'}`}
+                  className={`font-display font-bold tracking-tight ${grootBeeld ? 'text-3xl [@media(min-height:960px)]:text-5xl' : 'text-base truncate'}`}
                 >
                   {getMascotLabel(mascotState)}
                 </h1>
                 <p
-                  className={grootBeeld ? 'text-xs sm:text-sm mt-1' : 'text-xs truncate'}
+                  className={grootBeeld ? 'text-xs sm:text-sm' : 'text-xs truncate'}
                   style={{ color: 'var(--lola-text-muted)' }}
                 >
                   {isListening
@@ -1070,9 +1070,11 @@ export default function App() {
                       : 'Klik op de microfoon of druk Spatie om handsfree te spreken'}
                 </p>
               </div>
+              {/* Groot beeld: de microfoon staat midden op de golf, zodat alles zonder scrollen past. */}
+              <div className={grootBeeld ? 'relative w-full max-w-2xl shrink-0 flex justify-center' : 'contents'}>
               <VoiceWaveBars
                 active={isListening || isSpeaking}
-                className={grootBeeld ? 'w-full max-w-xl h-10 sm:h-14 shrink-0' : 'hidden sm:block flex-1 min-w-0 h-10'}
+                className={grootBeeld ? 'absolute inset-0 w-full h-full' : 'hidden sm:block flex-1 min-w-0 h-10'}
               />
 
               {/* Big Round Mic Button (>= 56px, flat icon, Spacebar shortcut) */}
@@ -1083,11 +1085,12 @@ export default function App() {
                 aria-label={isListening ? 'Stop met luisteren en verstuur' : 'Praten (Spatiebalk)'}
                 title={isListening ? 'Klik om te versturen' : 'Praten (Spatiebalk)'}
                 className={`lola-micro rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer disabled:opacity-50 ${
-                  grootBeeld ? 'w-16 h-16 sm:w-[4.5rem] sm:h-[4.5rem] my-1.5' : 'w-14 h-14 ml-auto mr-1.5'
+                  grootBeeld ? 'relative w-16 h-16 my-1' : 'w-14 h-14 ml-auto mr-1.5'
                 } ${isListening ? 'lola-micro-luistert' : ''}`}
               >
                 <Mic className="w-7 h-7" />
               </button>
+              </div>
 
               {isSpeaking && (
                 <button
@@ -1146,8 +1149,8 @@ export default function App() {
             )}
 
             {/* CHAT STREAM */}
-            <div className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 ${grootBeeld ? '' : 'xl:pr-80'}`}>
-              <div className="max-w-3xl mx-auto space-y-4" aria-live="polite">
+            <div className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 ${grootBeeld ? 'py-2' : 'py-5 xl:pr-80'}`}>
+              <div className={`max-w-3xl mx-auto ${grootBeeld ? 'space-y-2' : 'space-y-4'}`} aria-live="polite">
                 {messages.map((msg) => {
                   const isUser = msg.role === 'user';
                   const hasMore = !isUser && msg.content.length > msg.short_content.length + 10;
@@ -1252,7 +1255,7 @@ export default function App() {
 
                 {/* Quick starter examples on a fresh conversation */}
                 {messages.length <= 1 && !isSending && (
-                  <div className="pt-2 grid sm:grid-cols-3 gap-2.5">
+                  <div className="grid sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => sendMessage('Geef 3 korte tips om vandaag gefocust te werken.', 'simple')}
@@ -1329,7 +1332,7 @@ export default function App() {
                 {/* Clean 1-sentence Error Card with Retry */}
                 {!aiConfigured && (
                   <div
-                    className="rounded-2xl p-4 border text-sm space-y-2"
+                    className={`rounded-2xl border ${grootBeeld ? 'px-3 py-2 text-xs' : 'p-4 text-sm space-y-2'}`}
                     style={{ backgroundColor: 'var(--lola-surface)', borderColor: '#F97316' }}
                   >
                     <p className="font-semibold">Nog één stap: koppel een gratis AI</p>
