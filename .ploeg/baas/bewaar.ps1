@@ -1,8 +1,0 @@
-# Kopie van de werkende scripts naar HeyLola, tak ploeg/samen, map .ploeg/baas. Zonder logs, stand of sleutels.
-param([string]$bericht = 'ploeg: scripts bijgewerkt')
-$doel = "$PSScriptRoot\repo\.ploeg\baas"; New-Item -ItemType Directory -Force $doel | Out-Null
-Copy-Item "$PSScriptRoot\baas.mjs", "$PSScriptRoot\geheugen.cjs", "$PSScriptRoot\status.mjs", "$PSScriptRoot\bewaker.mjs", "$PSScriptRoot\aanzetten.mjs", "$PSScriptRoot\lokaal.mjs", "$PSScriptRoot\koeling.mjs", "$PSScriptRoot\stand.mjs", "$PSScriptRoot\herstart.mjs", "$PSScriptRoot\terugzetten.mjs", "$PSScriptRoot\meedoen.mjs", "$PSScriptRoot\eind.mjs", "$PSScriptRoot\bewaar.ps1", "$PSScriptRoot\portest.ps1", "$PSScriptRoot\koeltest.ps1", "$PSScriptRoot\herstart-scherm.ps1", "$PSScriptRoot\orgtest.ps1", "$PSScriptRoot\knoptest.ps1", "$PSScriptRoot\kiek.ps1", "$PSScriptRoot\por-nu.mjs", "$PSScriptRoot\schermpje.ps1", "$PSScriptRoot\schermpje.vbs", "$PSScriptRoot\start.cmd", "$PSScriptRoot\SCHERMPJE.md", "$PSScriptRoot\..\wakker.ps1" $doel -Force
-git -C "$PSScriptRoot\repo" rm -q --cached --ignore-unmatch .ploeg/baas/deelname.mjs; Remove-Item "$doel\deelname.mjs" -ErrorAction SilentlyContinue; $prive = (Get-Content "$PSScriptRoot\prive-woorden.txt" -Raw -Encoding UTF8).Trim(); $mis = Get-ChildItem $doel -File | Select-String -Pattern $prive
-if ($mis) { "NIET bewaard, privewoord gevonden in: $(($mis | % Filename | select -Unique) -join ', ')"; exit 1 }
-git -C "$PSScriptRoot\repo" add .ploeg/baas; git -C "$PSScriptRoot\repo" commit -q -m $bericht -- .ploeg/baas; git -C "$PSScriptRoot\repo" push -q origin ploeg/samen 2>&1 | Out-String; git -C "$PSScriptRoot\repo" status -sb | select -First 2
-

@@ -136,6 +136,10 @@ export class Taken {
         bewijs TEXT
       );
 
+      CREATE INDEX IF NOT EXISTS idx_taken_stand ON taken (stand);
+      CREATE INDEX IF NOT EXISTS idx_taken_uitvoerder ON taken (uitvoerder);
+      CREATE INDEX IF NOT EXISTS idx_taken_gewijzigd ON taken (gewijzigd);
+
       CREATE TABLE IF NOT EXISTS taken_logboek (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         taak_id TEXT NOT NULL,
