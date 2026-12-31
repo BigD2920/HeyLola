@@ -473,11 +473,22 @@ export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
   const huidig = getSettings();
   const merged: LolaSettings = { ...huidig, ...partial };
   if (partial.managerInstelling) {
-    const bestaand = huidig.managerInstelling ?? { enabled: false, dagMaximum: 10 };
-    merged.managerInstelling = {
+    const bestaand = (huidig.managerInstelling ?? { enabled: false, dagMaximum: 10 }) as ManagerInstelling & {
+      antigravity?: ManagerInstelling;
+    };
+    const meegeleverd = partial.managerInstelling as ManagerInstelling & { antigravity?: ManagerInstelling };
+    const anti = meegeleverd.antigravity ?? bestaand.antigravity;
+    const nieuweClaude: ManagerInstelling = {
       enabled: partial.managerInstelling.enabled ?? bestaand.enabled,
       dagMaximum: normaliseerMaximum(partial.managerInstelling.dagMaximum ?? bestaand.dagMaximum),
     };
+    merged.managerInstelling = {
+      ...nieuweClaude,
+      ...(anti ? { antigravity: {
+        enabled: anti.enabled === true,
+        dagMaximum: normaliseerMaximum(anti.dagMaximum),
+      } } : {}),
+    } as ManagerInstelling;
   }
   if ('werkmap' in partial) {
     const pad = partial.werkmap;
@@ -510,12 +521,19 @@ function normaliseerMaximum(gegeven: number | undefined): number {
   return Math.min(10_000, Math.trunc(gegeven));
 }
 
-export function getManagerInstellingen(): ManagerInstellingen {
-  const instelling = getSettings().managerInstelling ?? { enabled: false, dagMaximum: 10 };
+export function getManagerInstellingen(): ManagerInstellingen & { antigravity: ManagerInstelling } {
+  const instelling = (getSettings().managerInstelling ?? { enabled: false, dagMaximum: 10 }) as ManagerInstelling & {
+    antigravity?: ManagerInstelling;
+  };
+  const antigravity = instelling.antigravity ?? { enabled: false, dagMaximum: 10 };
   return {
     claude: {
       enabled: Boolean(instelling.enabled),
       dagMaximum: normaliseerMaximum(instelling.dagMaximum),
+    },
+    antigravity: {
+      enabled: antigravity.enabled === true,
+      dagMaximum: normaliseerMaximum(antigravity.dagMaximum),
     },
   };
 }
@@ -527,6 +545,22 @@ export function saveManagerInstellingen(partial: Partial<ManagerInstelling>): Ma
     dagMaximum: normaliseerMaximum(partial.dagMaximum ?? bestaand.dagMaximum),
   };
   saveSettings({ managerInstelling: volgende });
+  return volgende;
+}
+
+export function saveAntigravityInstellingen(partial: Partial<ManagerInstelling>): ManagerInstelling {
+  const bestaand = getManagerInstellingen().antigravity;
+  const volgende: ManagerInstelling = {
+    enabled: partial.enabled ?? bestaand.enabled,
+    dagMaximum: normaliseerMaximum(partial.dagMaximum ?? bestaand.dagMaximum),
+  };
+  const huidig = getSettings().managerInstelling ?? { enabled: false, dagMaximum: 10 };
+  saveSettings({
+    managerInstelling: {
+      ...(huidig as ManagerInstelling & { antigravity?: ManagerInstelling }),
+      antigravity: volgende,
+    } as ManagerInstelling,
+  });
   return volgende;
 }
 
@@ -1033,7 +1067,7 @@ export function getCitrepData(): CitrepResponse {
         summary: `${providers.filter((p) => hasKey(p.env_key)).length} van ${providers.length} AI's hebben een sleutel; ${providers.filter((p) => p.status === 'beschikbaar').length} nu beschikbaar.`,
         highlights: [
           `${scores.length} echte oordelen in het scorebord.`,
-          'Claude is gekoppeld als manager voor plan en controle, standaard uit; Antigravity is nog niet gebouwd.',
+          'Claude maakt het plan en Antigravity controleert. Beide staan standaard uit.',
         ],
       },
     ],
@@ -1041,17 +1075,28 @@ export function getCitrepData(): CitrepResponse {
 }
 
 /**
- * De twee stoelen. Claude doet plan en controle zolang hij aan staat en nog binnen
- * haar daglimiet zit; anders vullen de twee beste gratis AI's de stoelen, uit
- * verschillende families.
+ * De twee stoelen. Claude staat op stoel 1 (plan) en Antigravity op stoel 2
+ * (controle). Elke manager staat standaard uit. Staat hij uit, zit hij op pauze
+ * of is zijn dagmaximum bereikt, dan neemt de invaller over: eerst de andere
+ * manager als die mag, anders de beste gratis AI. Het scherm ziet wie er echt
+ * antwoordde.
  */
 export function getManagerSeats(): ManagerSeatStatus[] {
-  const instelling = getManagerInstellingen().claude;
-  const maximum = normaliseerMaximum(instelling.dagMaximum);
+  const instellingen = getManagerInstellingen();
   const nu = new Date();
-  const gebruik = managerGebruik('claude', nu);
-  const cooldown = managerCooldownTot('claude', nu);
-  const toegestaan = instelling.enabled && !cooldown && gebruik < maximum;
+
+  const claudeInstelling = instellingen.claude;
+  const claudeMaximum = normaliseerMaximum(claudeInstelling.dagMaximum);
+  const claudeGebruik = managerGebruik('claude', nu);
+  const claudeCooldown = managerCooldownTot('claude', nu);
+  const claudeToegestaan =
+    claudeInstelling.enabled && !claudeCooldown && claudeGebruik < claudeMaximum;
+
+  const antiInstelling = instellingen.antigravity;
+  const antiMaximum = normaliseerMaximum(antiInstelling.dagMaximum);
+  const antiGebruik = managerGebruik('antigravity', nu);
+  const antiCooldown = managerCooldownTot('antigravity', nu);
+  const antiToegestaan = antiInstelling.enabled && !antiCooldown && antiGebruik < antiMaximum;
 
   const free = getCitrepData().candidates.filter((c) => c.status === 'beschikbaar');
   const eerste = free[0];
@@ -1062,38 +1107,49 @@ export function getManagerSeats(): ManagerSeatStatus[] {
   const geenAi = free.length === 0;
   const leegReden = 'Er is nog geen AI gekoppeld; deze stoel is leeg.';
 
-  const reden = (): string => {
-    if (!instelling.enabled) return 'Claude staat uit; de beste gratis AI valt in.';
-    if (cooldown) return `Claude staat op pauze tot ${cooldown}; de beste gratis AI valt in.`;
-    return `Claude heeft vandaag ${gebruik} van ${maximum} gebruikt; de beste gratis AI valt in.`;
+  const claudeReden = (): string => {
+    if (!claudeInstelling.enabled) return 'Claude staat uit; de beste gratis AI valt in.';
+    if (claudeCooldown) return `Claude staat op pauze tot ${claudeCooldown}; de beste gratis AI valt in.`;
+    return `Claude heeft vandaag ${claudeGebruik} van ${claudeMaximum} gebruikt; de beste gratis AI valt in.`;
   };
+
+  const antiReden = (): string => {
+    const invaller = claudeToegestaan ? 'Claude valt in.' : 'de beste gratis AI valt in.';
+    if (!antiInstelling.enabled) return `Antigravity staat uit; ${invaller}`;
+    if (antiCooldown) return `Antigravity staat op pauze tot ${antiCooldown}; ${invaller}`;
+    return `Antigravity heeft vandaag ${antiGebruik} van ${antiMaximum} gebruikt; ${invaller}`;
+  };
+
+  const antiActiveert = antiToegestaan;
+  const claudeAlsInvaller = !antiActiveert && claudeToegestaan;
+  const seat2Gebruik = antiActiveert ? antiGebruik : claudeAlsInvaller ? claudeGebruik : antiGebruik;
+  const seat2Maximum = antiActiveert ? antiMaximum : claudeAlsInvaller ? claudeMaximum : antiMaximum;
+  const seat2Cooldown = antiActiveert ? antiCooldown : claudeAlsInvaller ? claudeCooldown : antiCooldown;
 
   return [
     {
       seat: 1,
       role: 'Plan',
       primaryName: 'Claude',
-      activeName: toegestaan ? 'claude' : modelOf(eerste),
-      isInvaller: !toegestaan && !geenAi,
-      invallerReason: toegestaan ? undefined : geenAi ? leegReden : reden(),
-      callsToday: gebruik,
-      verbruikToday: gebruik,
-      dagMaximum: maximum,
-      cooldownTot: cooldown,
+      activeName: claudeToegestaan ? 'claude' : modelOf(eerste),
+      isInvaller: !claudeToegestaan && !geenAi,
+      invallerReason: claudeToegestaan ? undefined : geenAi ? leegReden : claudeReden(),
+      callsToday: claudeGebruik,
+      verbruikToday: claudeGebruik,
+      dagMaximum: claudeMaximum,
+      cooldownTot: claudeCooldown,
     },
     {
       seat: 2,
       role: 'Controle',
       primaryName: 'Antigravity',
-      activeName: toegestaan ? 'claude' : modelOf(tweede),
-      isInvaller: !toegestaan && !geenAi,
-      invallerReason: toegestaan
-        ? 'Antigravity is nog niet gekoppeld; Claude doet de controle.'
-        : geenAi ? leegReden : reden(),
-      callsToday: gebruik,
-      verbruikToday: gebruik,
-      dagMaximum: maximum,
-      cooldownTot: cooldown,
+      activeName: antiActiveert ? 'antigravity' : claudeAlsInvaller ? 'claude' : modelOf(tweede),
+      isInvaller: !antiActiveert && (claudeAlsInvaller || !geenAi),
+      invallerReason: antiActiveert ? undefined : geenAi && !claudeAlsInvaller ? leegReden : antiReden(),
+      callsToday: seat2Gebruik,
+      verbruikToday: seat2Gebruik,
+      dagMaximum: seat2Maximum,
+      cooldownTot: seat2Cooldown,
     },
   ];
 }

@@ -22,7 +22,7 @@ import {
 import type { RondeBron } from './db.ts';
 import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
-import { claudeMetVallback } from './managers.ts';
+import { antigravityMetVallback, claudeMetVallback } from './managers.ts';
 import { Taken, type Taak } from './taken.ts';
 import { maakAntwoord, maakMeekijkenLijst, type MeekijkenLimiet, type MeekijkenLijst } from '../src/meekijken.ts';
 import { maakProgramma, vindUitvoerbaar, type Programma } from './programma.ts';
@@ -1061,7 +1061,8 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
 
     // Echte controle door stoel 2, liefst een ander model dan de werker.
     const tCheck = Date.now();
-    const controle = await claudeMetVallback(
+    const controleer = seat2.activeName === 'claude' ? claudeMetVallback : antigravityMetVallback;
+    const controle = await controleer(
       2,
       'controle',
       `Opdracht: ${cleanPrompt}\n\nUitwerking:\n${fullAnswer}`,
@@ -1070,7 +1071,7 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
     );
     const check =
       controle.ok && controle.tekst && controle.model
-        ? { tekst: controle.tekst, model: controle.model, familie: controle.bron === 'claude' ? 'claude' : 'gratis' }
+        ? { tekst: controle.tekst, model: controle.model, familie: controle.bron ?? 'gratis' }
         : null;
     const verdict = check ? parseJsonObject(check.tekst) : null;
     const checked = typeof verdict?.goed === 'boolean';
