@@ -1,7 +1,7 @@
 {
- "tijd": 1798692127141,
+ "tijd": 1798692725963,
  "pct": 100,
- "klaar": 18,
+ "klaar": 20,
  "totaal": 21,
  "stappen": [
   {
@@ -125,10 +125,10 @@
   },
   {
    "naam": "18: snel standaardmodel (#613)",
-   "zin": "wordt getest",
-   "p": 85,
-   "fase": 2,
-   "wie": "gemini-licht"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "19: eigen icoon en app-manifest (#614)",
@@ -139,17 +139,17 @@
   },
   {
    "naam": "20: starten als eigen venster (#614)",
-   "zin": "wordt gebouwd",
-   "p": 85,
-   "fase": 1,
-   "wie": "particle"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
-   "zin": "nog niet begonnen",
-   "p": 0,
-   "fase": 0,
-   "wie": ""
+   "zin": "wordt gebouwd",
+   "p": 30,
+   "fase": 1,
+   "wie": "particle"
   }
  ]
 }
