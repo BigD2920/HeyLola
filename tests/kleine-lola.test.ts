@@ -108,3 +108,9 @@ test('zonder ondersteuning van de browser zegt ze het eerlijk', () => {
   assert.equal(pipMogelijk({ requestWindow: async () => null }), true);
   assert.match(PIP_NIET_MOGELIJK, /Chrome of Edge/);
 });
+
+test('een open goedkeuring zonder taakrij telt als wachten op jouw ja', () => {
+  const stand = kleineLolaStand(leeg, false, nu, 1);
+  assert.equal(stand.titel, 'Lola wacht op jou');
+  assert.deepEqual(stand.regels, ['Wacht op jouw ja: 1 taak']);
+});

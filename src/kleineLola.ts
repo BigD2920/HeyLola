@@ -27,18 +27,19 @@ function kort(tekst: string, max = 46): string {
   return schoon.length <= max ? schoon : `${schoon.slice(0, max).replace(/\s+\S*$/, '')}…`;
 }
 
-export function kleineLolaStand(gegevens: MeekijkenGegevens, killSwitch: boolean, nu: Date = new Date()): KleineLolaStand {
+export function kleineLolaStand(gegevens: MeekijkenGegevens, killSwitch: boolean, nu: Date = new Date(), openGoedkeuringen = 0): KleineLolaStand {
   if (killSwitch) {
     return { titel: 'Noodstop actief', regels: ['Lola doet niets tot je de noodstop uitzet.'], kleur: 'rood' };
   }
   const lijst = maakMeekijkenLijst(gegevens.taken, gegevens.limieten, nu);
-  const wacht = lijst.wachtOpGebruiker;
+  // Een kaart 'Taak uitdelen' heeft nog geen taakrij; tel daarom ook de open goedkeuringen.
+  const wacht = Math.max(lijst.wachtOpGebruiker.length, openGoedkeuringen);
   const actief = lijst.taken.filter((r) => r.stand === 'bezig' || r.stand === 'nakijken');
   const wachtrij = lijst.taken.filter((r) => r.stand === 'klaargezet');
 
   const regels: string[] = [];
-  if (wacht.length > 0) {
-    regels.push(`Wacht op jouw ja: ${wacht.length} ${wacht.length === 1 ? 'taak' : 'taken'}`);
+  if (wacht > 0) {
+    regels.push(`Wacht op jouw ja: ${wacht} ${wacht === 1 ? 'taak' : 'taken'}`);
   }
   if (actief.length > 0) {
     regels.push(`Aan het werk: ${actief.length}`);
@@ -47,11 +48,11 @@ export function kleineLolaStand(gegevens: MeekijkenGegevens, killSwitch: boolean
   } else if (wachtrij.length > 0) {
     regels.push(`In de wachtrij: ${wachtrij.length}`);
   }
-  if (wacht.length === 0 && actief.length === 0 && wachtrij.length === 0) {
+  if (wacht === 0 && actief.length === 0 && wachtrij.length === 0) {
     regels.push('Lola is rustig.');
   }
-  const titel = wacht.length > 0 ? 'Lola wacht op jou' : actief.length > 0 ? 'Lola werkt' : 'Lola';
-  const kleur: KleineLolaStand['kleur'] = wacht.length > 0 || actief.length > 0 ? 'werk' : 'rust';
+  const titel = wacht > 0 ? 'Lola wacht op jou' : actief.length > 0 ? 'Lola werkt' : 'Lola';
+  const kleur: KleineLolaStand['kleur'] = wacht > 0 || actief.length > 0 ? 'werk' : 'rust';
   return { titel, regels: regels.slice(0, 3), kleur };
 }
 
@@ -107,18 +108,21 @@ export async function openKleineLola(): Promise<OpenUitkomst> {
   };
   const ververs = async () => {
     try {
-      const [statusRes, meekijkenRes] = await Promise.all([fetch('/api/status'), fetch('/api/meekijken')]);
-      if (!statusRes.ok || !meekijkenRes.ok) throw new Error('geen antwoord');
+      const [statusRes, meekijkenRes, okRes] = await Promise.all([fetch('/api/status'), fetch('/api/meekijken'), fetch('/api/approvals')]);
+      if (!statusRes.ok || !meekijkenRes.ok || !okRes.ok) throw new Error('geen antwoord');
       const status = (await statusRes.json()) as { killSwitch?: boolean };
       const gegevens = (await meekijkenRes.json()) as MeekijkenGegevens;
-      toon(kleineLolaStand(gegevens, Boolean(status.killSwitch)));
+      const { approvals = [] } = (await okRes.json()) as { approvals?: { status: string }[] };
+      const open = approvals.filter((a) => a.status === 'pending').length;
+      toon(kleineLolaStand(gegevens, Boolean(status.killSwitch), new Date(), open));
     } catch {
       toon({ titel: 'Geen verbinding', regels: ['Lola is even niet bereikbaar.'], kleur: 'rood' });
     }
   };
-  await ververs();
+  // Eerst de timer en de sluit-luisteraar, zodat snel sluiten geen timer achterlaat.
   const timer = setInterval(ververs, 3000);
   const stop = () => clearInterval(timer);
   pip.addEventListener('pagehide', stop);
+  await ververs();
   return { ok: true, sluit: () => { stop(); pip.close(); } };
 }
