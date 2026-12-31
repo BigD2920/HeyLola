@@ -23,8 +23,8 @@ export const WORKFLOW_WEERGAVE_OPTIES: readonly WorkflowWeergaveOptie[] = [
   {
     id: 'tijdlijn',
     naam: 'Tijdlijn',
-    uitleg: 'Volgt in een aparte PR.',
-    beschikbaar: false,
+    uitleg: 'Chronologische tijdlijn met tijdstip, echte AI en duur per stap.',
+    beschikbaar: true,
   },
 ];
 
@@ -45,6 +45,12 @@ export function normaliseerWorkflowWeergave(waarde: unknown): WorkflowWeergave {
   return 'kaartketen';
 }
 
+export function weergaveTabLabel(weergave: WorkflowWeergave): string {
+  if (weergave === 'tijdlijn') return 'Tijdlijn';
+  if (weergave === 'cirkel') return 'Cirkel';
+  return 'Kaartketen';
+}
+
 /** Filtert tot uitsluitend stappen die echt gebeurd zijn, zonder lege of nepkolommen. */
 export function echteStappen(stappen: WorkflowStep[] | null | undefined): WorkflowStep[] {
   if (!Array.isArray(stappen)) return [];
@@ -56,6 +62,23 @@ export function echteStappen(stappen: WorkflowStep[] | null | undefined): Workfl
       typeof s.who === 'string' &&
       s.who.trim().length > 0
   );
+}
+
+export interface TijdlijnRij {
+  step: WorkflowStep;
+  aandeelPct: number;
+  totaalMs: number;
+}
+
+/** Bouwt tijdlijnrijen met relatieve duur voor uitsluitend echte stappen. */
+export function tijdlijnRijen(stappen: WorkflowStep[] | null | undefined): TijdlijnRij[] {
+  const echt = echteStappen(stappen);
+  const totaalMs = echt.reduce((som, s) => som + (Number.isFinite(s.durationMs) && s.durationMs > 0 ? s.durationMs : 0), 0);
+  return echt.map((step) => {
+    const duur = Number.isFinite(step.durationMs) && step.durationMs > 0 ? step.durationMs : 0;
+    const aandeelPct = totaalMs > 0 ? Math.round((duur / totaalMs) * 100) : 0;
+    return { step, aandeelPct, totaalMs };
+  });
 }
 
 /** Duidelijke Nederlandse tekst voor schermlezers per echte stap. */

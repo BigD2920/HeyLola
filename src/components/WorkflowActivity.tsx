@@ -7,6 +7,8 @@ import {
   echteStappen,
   heeftAnimatie,
   normaliseerWorkflowWeergave,
+  tijdlijnRijen,
+  weergaveTabLabel,
 } from '../workflow-weergave';
 
 interface WorkflowActivityProps {
@@ -119,7 +121,7 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
               color: viewMode === 'stroom' ? 'var(--lola-accent-contrast)' : 'var(--lola-text-muted)',
             }}
           >
-            Kaartketen
+            {weergaveTabLabel(actieveWeergave)}
           </button>
         </div>
       </div>
@@ -214,76 +216,150 @@ export const WorkflowActivity: React.FC<WorkflowActivityProps> = ({
                 )}
               </div>
 
-              <ol
-                role="list"
-                aria-label="Werkstroom kaartketen"
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 list-none p-0 m-0"
-              >
-                {echteTaskStappen.map((step, idx) => {
-                  const status: StepStatus = step.status;
-                  const meta = STATUS_META[status] || STATUS_META.waiting;
-                  const isSelected = Boolean(selectedStep?.id && step.id === selectedStep.id);
-                  const cardRadius =
-                    flowStyle === 'nature' ? '16px' : flowStyle === 'hud' ? '4px' : '10px';
-                  const ariaLabel = beschrijfStapVoorSchermlezer(step, idx, echteTaskStappen.length);
+              {actieveWeergave === 'tijdlijn' ? (
+                <ol
+                  role="list"
+                  aria-label="Werkstroom tijdlijn"
+                  className="space-y-2 list-none p-0 m-0"
+                >
+                  {tijdlijnRijen(echteTaskStappen).map(({ step, aandeelPct }, idx) => {
+                    const status: StepStatus = step.status;
+                    const meta = STATUS_META[status] || STATUS_META.waiting;
+                    const isSelected = Boolean(selectedStep?.id && step.id === selectedStep.id);
+                    const ariaLabel = beschrijfStapVoorSchermlezer(step, idx, echteTaskStappen.length);
 
-                  return (
-                    <li key={step.id || `${step.column}-${idx}`} className="flex items-stretch gap-1.5 min-w-0">
-                      <button
-                        type="button"
-                        aria-label={ariaLabel}
-                        aria-pressed={isSelected}
-                        onClick={() => onSelectStep(isSelected ? null : step)}
-                        className="w-full min-w-0 text-left p-2.5 border transition-colors cursor-pointer hover:opacity-95"
-                        style={{
-                          borderRadius: cardRadius,
-                          backgroundColor: 'var(--lola-bg)',
-                          borderColor: isSelected
-                            ? 'var(--lola-accent)'
-                            : status === 'approval'
-                              ? '#F97316'
-                              : status === 'error'
-                                ? '#EF4444'
-                                : 'var(--lola-border)',
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-medium truncate" style={{ color: 'var(--lola-text-muted)' }}>
-                            {idx + 1}. {step.column}
-                          </span>
-                          <span className="inline-flex items-center gap-1 shrink-0 text-[11px]" style={{ color: meta.color }}>
+                    return (
+                      <li key={step.id || `${step.column}-${idx}`} className="flex items-stretch gap-2.5 min-w-0">
+                        <div className="flex flex-col items-center pt-2 shrink-0" aria-hidden="true">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full ${heeftAnimatie(status, reducedMotion) ? 'animate-lola-pulse' : ''}`}
+                            style={{ backgroundColor: meta.color }}
+                          />
+                          {idx < echteTaskStappen.length - 1 && (
                             <span
-                              className={`w-2 h-2 rounded-full ${heeftAnimatie(status, reducedMotion) ? 'animate-lola-pulse' : ''}`}
-                              style={{ backgroundColor: meta.color }}
-                              aria-hidden="true"
+                              className="w-px flex-1 mt-1"
+                              style={{ backgroundColor: 'var(--lola-border)' }}
                             />
-                            <span>{meta.label}</span>
-                          </span>
+                          )}
                         </div>
-                        <p
-                          className="mt-1 text-xs font-semibold truncate"
-                          style={{ color: 'var(--lola-text)' }}
+                        <button
+                          type="button"
+                          aria-label={ariaLabel}
+                          aria-pressed={isSelected}
+                          onClick={() => onSelectStep(isSelected ? null : step)}
+                          className="w-full min-w-0 text-left p-2.5 rounded-xl border transition-colors cursor-pointer hover:opacity-95"
+                          style={{
+                            backgroundColor: 'var(--lola-bg)',
+                            borderColor: isSelected
+                              ? 'var(--lola-accent)'
+                              : status === 'approval'
+                                ? '#F97316'
+                                : status === 'error'
+                                  ? '#EF4444'
+                                  : 'var(--lola-border)',
+                          }}
                         >
-                          {step.label}
-                        </p>
-                        <p
-                          className="mt-0.5 text-[11px] truncate font-mono-tabular"
-                          style={{ color: 'var(--lola-text-muted)' }}
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-medium" style={{ color: 'var(--lola-text-muted)' }}>
+                              {formatShortTime(step.timestamp)} · {step.column} · {step.who}
+                            </span>
+                            <span className="text-[11px] font-mono-tabular shrink-0" style={{ color: meta.color }}>
+                              {meta.label} · {step.durationMs} ms
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs font-semibold truncate" style={{ color: 'var(--lola-text)' }}>
+                            {step.label}
+                          </p>
+                          <div
+                            className="mt-1.5 h-1.5 w-full rounded-full overflow-hidden"
+                            style={{ backgroundColor: 'var(--lola-surface)' }}
+                            aria-hidden="true"
+                          >
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${aandeelPct > 0 ? Math.max(8, aandeelPct) : 0}%`,
+                                backgroundColor: meta.color,
+                              }}
+                            />
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : (
+                <ol
+                  role="list"
+                  aria-label="Werkstroom kaartketen"
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 list-none p-0 m-0"
+                >
+                  {echteTaskStappen.map((step, idx) => {
+                    const status: StepStatus = step.status;
+                    const meta = STATUS_META[status] || STATUS_META.waiting;
+                    const isSelected = Boolean(selectedStep?.id && step.id === selectedStep.id);
+                    const cardRadius =
+                      flowStyle === 'nature' ? '16px' : flowStyle === 'hud' ? '4px' : '10px';
+                    const ariaLabel = beschrijfStapVoorSchermlezer(step, idx, echteTaskStappen.length);
+
+                    return (
+                      <li key={step.id || `${step.column}-${idx}`} className="flex items-stretch gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          aria-label={ariaLabel}
+                          aria-pressed={isSelected}
+                          onClick={() => onSelectStep(isSelected ? null : step)}
+                          className="w-full min-w-0 text-left p-2.5 border transition-colors cursor-pointer hover:opacity-95"
+                          style={{
+                            borderRadius: cardRadius,
+                            backgroundColor: 'var(--lola-bg)',
+                            borderColor: isSelected
+                              ? 'var(--lola-accent)'
+                              : status === 'approval'
+                                ? '#F97316'
+                                : status === 'error'
+                                  ? '#EF4444'
+                                  : 'var(--lola-border)',
+                          }}
                         >
-                          {step.who} · {step.durationMs} ms
-                        </p>
-                      </button>
-                      {idx < echteTaskStappen.length - 1 && (
-                        <ArrowRight
-                          className="hidden lg:block w-3.5 h-3.5 self-center shrink-0"
-                          style={{ color: 'var(--lola-text-muted)' }}
-                          aria-hidden="true"
-                        />
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium truncate" style={{ color: 'var(--lola-text-muted)' }}>
+                              {idx + 1}. {step.column}
+                            </span>
+                            <span className="inline-flex items-center gap-1 shrink-0 text-[11px]" style={{ color: meta.color }}>
+                              <span
+                                className={`w-2 h-2 rounded-full ${heeftAnimatie(status, reducedMotion) ? 'animate-lola-pulse' : ''}`}
+                                style={{ backgroundColor: meta.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{meta.label}</span>
+                            </span>
+                          </div>
+                          <p
+                            className="mt-1 text-xs font-semibold truncate"
+                            style={{ color: 'var(--lola-text)' }}
+                          >
+                            {step.label}
+                          </p>
+                          <p
+                            className="mt-0.5 text-[11px] truncate font-mono-tabular"
+                            style={{ color: 'var(--lola-text-muted)' }}
+                          >
+                            {step.who} · {step.durationMs} ms
+                          </p>
+                        </button>
+                        {idx < echteTaskStappen.length - 1 && (
+                          <ArrowRight
+                            className="hidden lg:block w-3.5 h-3.5 self-center shrink-0"
+                            style={{ color: 'var(--lola-text-muted)' }}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
             </>
           ) : (
             <p className="text-xs py-2" style={{ color: 'var(--lola-text-muted)' }}>
