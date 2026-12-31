@@ -1,8 +1,8 @@
 {
- "tijd": 1798681922016,
+ "tijd": 1798684324546,
  "pct": 100,
  "klaar": 13,
- "totaal": 13,
+ "totaal": 18,
  "stappen": [
   {
    "naam": "1: AI-programma starten",
@@ -93,6 +93,41 @@
    "zin": "klaar",
    "p": 100,
    "fase": 4,
+   "wie": ""
+  },
+  {
+   "naam": "13: database wacht netjes (#596)",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  },
+  {
+   "naam": "14: snellere takenlijst (#596)",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  },
+  {
+   "naam": "15: geheimen uit de logs (#596)",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  },
+  {
+   "naam": "16: sneller en toegankelijker scherm (#597)",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
+   "wie": ""
+  },
+  {
+   "naam": "17: gegevens voor de kaartketen (#541)",
+   "zin": "nog niet begonnen",
+   "p": 0,
+   "fase": 0,
    "wie": ""
   }
  ]
