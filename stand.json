@@ -1,5 +1,5 @@
 {
- "tijd": 1798686425133,
+ "tijd": 1798687028177,
  "pct": 100,
  "klaar": 15,
  "totaal": 17,
@@ -104,10 +104,10 @@
   },
   {
    "naam": "15: geheimen uit de logs (#596)",
-   "zin": "wacht op een vrije AI",
+   "zin": "wordt nagekeken",
    "p": 85,
-   "fase": 0,
-   "wie": ""
+   "fase": 3,
+   "wie": "nemotron-vl"
   },
   {
    "naam": "16: sneller en toegankelijker scherm (#597)",
@@ -118,10 +118,10 @@
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
-   "zin": "wacht op een vrije AI",
-   "p": 25,
-   "fase": 0,
-   "wie": ""
+   "zin": "wordt gebouwd",
+   "p": 35,
+   "fase": 1,
+   "wie": "gemini-licht"
   }
  ]
 }
