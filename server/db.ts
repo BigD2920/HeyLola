@@ -218,6 +218,7 @@ export const DEFAULT_SETTINGS: LolaSettings = {
   theme: 'lola',
   reducedMotion: false,
   showMascot: true,
+  workflowView: 'kaartketen',
   voiceSpeed: 1.0,
   voiceId: null,
   pauseMs: 1200,

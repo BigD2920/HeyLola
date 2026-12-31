@@ -261,10 +261,13 @@ export interface AppStartResultaat {
   reden?: 'onbekend' | 'niet-toegestaan' | 'pad-bestaat-niet' | 'soort-niet-toegestaan' | 'fout';
 }
 
+export type WorkflowWeergave = 'kaartketen' | 'cirkel' | 'tijdlijn';
+
 export interface LolaSettings {
   theme: string;
   reducedMotion: boolean;
   showMascot: boolean;
+  workflowView?: WorkflowWeergave;
   voiceSpeed: number;
   voiceId: string | null;
   pauseMs: number;
