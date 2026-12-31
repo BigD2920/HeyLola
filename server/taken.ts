@@ -340,12 +340,13 @@ export class Taken {
     return uitkomst.taak;
   }
 
-  neemVolgende(uitvoerder: string): Taak | null {
+  neemVolgende(uitvoerder: string, taakId?: string): Taak | null {
     const naam = naamOfLeeg(uitvoerder);
     if (!naam) throw new Error('Een uitvoerder heeft een naam nodig.');
     return this.transactie<Taak | null>(() => {
-      const beschikbaar =
-        (this.db.prepare(
+      const beschikbaar = taakId !== undefined
+        ? this.db.prepare("SELECT * FROM taken WHERE stand = 'klaargezet' AND id = ? AND (uitvoerder IS NULL OR uitvoerder = ? COLLATE NOCASE)").get(taakId, naam) as Rij | undefined
+        : (this.db.prepare(
           "SELECT * FROM taken WHERE stand = 'klaargezet' AND (uitvoerder IS NULL OR uitvoerder != ?) ORDER BY rowid ASC LIMIT 1"
         ).get(naam) as Rij | undefined) ??
         (this.db.prepare("SELECT * FROM taken WHERE stand = 'klaargezet' ORDER BY rowid ASC LIMIT 1").get() as Rij | undefined);
