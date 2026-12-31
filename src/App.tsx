@@ -1371,9 +1371,20 @@ export default function App() {
                       Maak een gratis sleutel bij{' '}
                       <a className="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>,{' '}
                       <a className="underline" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Groq</a> of{' '}
-                      <a className="underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter</a>.
-                      Plak ze in het bestand .env in de map van Hey Lola en start opnieuw. Met twee verschillende werkt ook het scorebord.
+                      <a className="underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter</a>{' '}
+                      en plak ze hier direct bij Instellingen (zonder herstart). Met twee verschillende werkt ook het scorebord.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsTab('ais');
+                        setView('instellingen');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+                      style={{ backgroundColor: 'var(--lola-accent)', color: 'var(--lola-accent-contrast)' }}
+                    >
+                      AI-sleutel invullen
+                    </button>
                   </div>
                 )}
 
