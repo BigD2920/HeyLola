@@ -151,7 +151,12 @@ test('elke instelling blijft na herstarten bewaard, zonder De Softwarefabriek en
     assert.equal(opencode?.aan, false);
   } finally {
     await tweede.stop();
-    fs.rmSync(dataDir, { recursive: true, force: true });
-    fs.rmSync(nepWerkmap, { recursive: true, force: true });
+    for (const map of [dataDir, nepWerkmap]) {
+      try {
+        fs.rmSync(map, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {
+        // Windows kan lola.db heel kort vasthouden na child.kill()
+      }
+    }
   }
 });
