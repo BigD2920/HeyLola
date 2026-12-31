@@ -162,10 +162,10 @@ export class Uitdelen {
     this.abortController.abort();
   }
 
-  async verwerkVolgendeTaak(): Promise<Uitkomst> {
+  async verwerkVolgendeTaak(taakId?: string): Promise<Uitkomst> {
     if (this.gestopt) return { soort: 'gestopt', taakId: null };
 
-    const taak = this.taken.neemVolgende(this.uitvoerder);
+    const taak = this.taken.neemVolgende(this.uitvoerder, taakId);
     if (!taak) return { soort: 'gestopt', taakId: null };
 
     const branch = `ai/${this.uitvoerder}/${taak.id}`;
