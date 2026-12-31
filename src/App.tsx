@@ -18,6 +18,7 @@ import {
   Volume2,
   ListChecks,
   AppWindow,
+  Dog,
 } from 'lucide-react';
 import type {
   AppInvoer,
@@ -50,6 +51,7 @@ import { maakMeekijkenLijst, type MeekijkenLijst } from './meekijken';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { SessionsView } from './components/SessionsView';
 import { AppsView } from './components/AppsView';
+import { openKleineLola } from './kleineLola';
 
 type MainView = 'home' | 'sessies' | 'workflow' | 'apps' | 'instellingen';
 
@@ -107,6 +109,7 @@ export default function App() {
 
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [activityViewMode, setActivityViewMode] = useState<'lijst' | 'stroom'>('lijst');
+  const [kleineFout, setKleineFout] = useState<string | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
   const [selectedStep, setSelectedStep] = useState<WorkflowStep | null>(null);
 
@@ -930,6 +933,21 @@ export default function App() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={async () => {
+              setKleineFout(null);
+              const uit = await openKleineLola();
+              if (!uit.ok) setKleineFout(uit.fout);
+            }}
+            aria-label="Kleine Lola op het bureaublad"
+            title="Kleine Lola: klein venster dat boven andere vensters blijft"
+            className="p-2 rounded-lg transition-colors hover:opacity-80 cursor-pointer"
+            style={{ color: 'var(--lola-text-muted)' }}
+          >
+            <Dog className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setView('sessies');
               setTimeout(() => searchInputRef.current?.focus(), 60);
@@ -976,6 +994,19 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {kleineFout && (
+        <div
+          role="alert"
+          className="px-4 py-2 text-xs flex items-center justify-between gap-3 shrink-0"
+          style={{ backgroundColor: 'var(--lola-surface)', color: 'var(--lola-text-muted)' }}
+        >
+          <span>{kleineFout}</span>
+          <button type="button" onClick={() => setKleineFout(null)} className="underline cursor-pointer">
+            Sluiten
+          </button>
+        </div>
+      )}
 
       {/* MAIN CONTENT VIEWPORT */}
       <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
