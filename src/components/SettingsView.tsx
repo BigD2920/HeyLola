@@ -31,6 +31,7 @@ import { LOLA_THEMES } from '../themes/themes';
 import type { NederlandseStem } from '../stemmen';
 import { AgentsCitrepView } from './AgentsCitrepView';
 import { GsmView } from './GsmView';
+import { SkillsView } from './SkillsView';
 import { WORKFLOW_WEERGAVE_OPTIES, normaliseerWorkflowWeergave } from '../workflow-weergave';
 
 export type SettingsTab =
@@ -865,36 +866,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {/* 6. SKILLS & PLUGINS */}
-        {activeTab === 'skills' && (
-          <div
-            className="rounded-2xl border divide-y"
-            style={{ backgroundColor: 'var(--lola-surface)', borderColor: 'var(--lola-border)' }}
-          >
-            <p className="p-4 text-sm" style={{ color: 'var(--lola-text-muted)' }}>
-              Deze skills zijn nog niet gebouwd. Denktank en concepten werken al via het gesprek zelf.
-            </p>
-            {settings.skills.map((skill) => (
-              <label
-                key={skill.id}
-                className="p-4 flex items-center justify-between gap-4 cursor-pointer"
-                style={{ borderColor: 'var(--lola-border)' }}
-              >
-                <div>
-                  <div className="font-semibold text-sm">{skill.name}</div>
-                  <div className="text-xs mt-0.5" style={{ color: 'var(--lola-text-muted)' }}>
-                    {skill.description}
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={false}
-                  disabled
-                  className="w-4 h-4 accent-[var(--lola-accent)] shrink-0"
-                />
-              </label>
-            ))}
-          </div>
-        )}
+        {activeTab === 'skills' && <SkillsView />}
 
         {/* 7. GEHEUGEN */}
         {activeTab === 'geheugen' && (

@@ -33,6 +33,7 @@ import { getAutostart, setAutostart } from './server/autostart.ts';
 import { appsKoppeling } from './server/apps.ts';
 import * as gsm from './server/gsm.ts';
 import * as tls from './server/tls.ts';
+import { lijstSkills, statusSkills, zetSkillAan } from './server/skills.ts';
 import { DATA_DIR } from './server/db.ts';
 import type { LolaSettings, RouteType } from './src/types.ts';
 
@@ -219,7 +220,7 @@ async function startServer() {
       db.prepare("SELECT COUNT(*) as c FROM approvals WHERE status = 'pending'").get() as { c: number }
     ).c;
 
-    const settings = await verrijkSettings(getSettings());
+    const settings = { ...(await verrijkSettings(getSettings())), skills: statusSkills() };
     res.json({
       killSwitch: isKillSwitchActive(),
       aiConfigured: ALLOWED_ENV_KEYS.some(hasKey),
@@ -290,6 +291,25 @@ async function startServer() {
 
   app.get('/api/meekijken', (_req, res) => {
     res.json(meekijkenGegevens());
+  });
+
+  app.get('/api/skills', (_req, res) => {
+    res.json({ skills: lijstSkills() });
+  });
+
+  app.post('/api/skills/:id/aan', (req, res) => {
+    if (isKillSwitchActive()) {
+      return res.status(500).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+    }
+    const aan = req.body?.aan;
+    if (typeof aan !== 'boolean') {
+      return res.status(400).json({ error: 'Zet "aan" op true of false.' });
+    }
+    const uitkomst = zetSkillAan(req.params.id, aan);
+    if (!uitkomst.ok) {
+      return res.status(uitkomst.reden === 'onbekend' ? 404 : 400).json({ error: uitkomst.bericht, reden: uitkomst.reden });
+    }
+    res.json({ skill: uitkomst.skill });
   });
 
   app.get('/api/apps', (_req, res) => {

@@ -327,21 +327,6 @@ test('beschadigde stappen laten een goedkeuring niet crashen', async () => {
   assert.equal(uit.data.status, 'approved');
 });
 
-test('skills staan ook op de server uit zolang ze niet gebouwd zijn', async () => {
-  const lola = await startLola({});
-  const status = await lola.get('/api/status');
-  assert.ok(status.settings.skills.length > 0);
-  assert.ok(status.settings.skills.every((s: any) => s.enabled === false));
-
-  // Ook als iemand ze via de API "aan" zet, blijft de server eerlijk.
-  const gezet = await lola.put('/api/settings', {
-    skills: [{ id: 'samenvatten', name: 'Kort samenvatten', description: 'x', enabled: true }],
-  });
-  assert.ok(gezet.data.settings.skills.every((s: any) => s.enabled === false));
-  const opnieuw = await lola.get('/api/status');
-  assert.ok(opnieuw.settings.skills.every((s: any) => s.enabled === false));
-});
-
 test('de noodstop weigert een nieuwe taak met 409 en zet er geen klaar', async () => {
   const lola = await startLola({});
   await lola.post('/api/kill-switch', { active: true });
