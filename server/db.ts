@@ -185,6 +185,15 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS gsm_sleutels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    naam TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    gemaakt TEXT NOT NULL,
+    laatst_gezien TEXT,
+    ingetrokken TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

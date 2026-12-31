@@ -30,6 +30,7 @@ import type {
 import { LOLA_THEMES } from '../themes/themes';
 import type { NederlandseStem } from '../stemmen';
 import { AgentsCitrepView } from './AgentsCitrepView';
+import { GsmView } from './GsmView';
 
 export type SettingsTab =
   | 'thema'
@@ -1024,6 +1025,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="w-4 h-4 accent-[var(--lola-accent)]"
               />
             </label>
+
+            <GsmView />
 
             <div className="pt-4 border-t flex items-center justify-between gap-4 flex-wrap" style={{ borderColor: 'var(--lola-border)' }}>
               <div>
