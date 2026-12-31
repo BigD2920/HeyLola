@@ -20,7 +20,7 @@ import {
   isKillSwitchActive,
 } from './db.ts';
 import type { RondeBron } from './db.ts';
-import { askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
+import { NoodstopError, askFirst, askModel, noAiMessage, parseJsonObject, rankedProviders, usableProviders } from './ai.ts';
 import type { AiAnswer } from './ai.ts';
 import { claudeMetVallback } from './managers.ts';
 import { Taken, type Taak } from './taken.ts';
@@ -432,11 +432,11 @@ export class TaakKoppeling {
     }
   }
 
-  private async kiesProgrammas(uitvoerder?: string | null): Promise<{
+  private async kiesProgrammas(uitvoerder?: string | null, lijst?: ProgrammaInstelling[]): Promise<{
     uitvoerder: ProgrammaInstelling;
     nakijker: ProgrammaInstelling;
   } | null> {
-    const bruikbaar = (await this.programmas()).filter((p) => p.aan && p.gevonden);
+    const bruikbaar = (lijst ?? await this.programmas()).filter((p) => p.aan && p.gevonden);
     const gewenst = uitvoerder
       ? bruikbaar.find((p) => p.id.toLowerCase() === uitvoerder!.toLowerCase())
       : bruikbaar[0];
@@ -625,18 +625,23 @@ export class TaakKoppeling {
     }
   }
 
-  private kick(): void {
-    if (!this.auto || this.gestopt || this.timer || isKillSwitchActive()) return;
+  private kick(wachttijd = 0): void {
+    if (!this.auto || this.gestopt || isKillSwitchActive()) return;
+    if (this.timer) {
+      if (wachttijd) return;
+      clearTimeout(this.timer);
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.draaiEenRonde().catch((err) => {
-        this.log('taak_uitdelen_fout', 'systeem', 'FOUT', `Uitdelen mislukt: ${err instanceof Error ? err.message : String(err)}`);
-      }).finally(() => {
+      void this.draaiEenRonde().catch((fout) => {
+        this.log('taak_uitdelen', 'systeem', 'MISLUKT', String(fout).slice(0, 300));
+        return null;
+      }).then((resultaat) => {
         if (!this.gestopt && !isKillSwitchActive() && this.taken.lijst({ stand: 'klaargezet' }).length > 0) {
-          this.kick();
+          this.kick(resultaat ? 0 : 15000);
         }
       });
-    }, 0);
+    }, wachttijd);
     this.timer.unref?.();
   }
 
@@ -644,30 +649,35 @@ export class TaakKoppeling {
     if (this.draaiend || this.gestopt || isKillSwitchActive()) return null;
     const werkmap = this.werkmap();
     if (!werkmap) return null;
-    const volgende = this.taken.lijst({ stand: 'klaargezet' })[0];
-    if (!volgende) return null;
-    const programmas = await this.kiesProgrammas(volgende.uitvoerder);
-    if (!programmas) return null;
+    if (!this.taken.lijst({ stand: 'klaargezet' }).length) return null;
     this.draaiend = true;
-    const uitdelen = new Uitdelen({
-      db: this.db,
-      uitvoerder: programmas.uitvoerder.id,
-      nakijker: programmas.nakijker.id,
-      programma: this.maakProgrammaFn(programmas.uitvoerder),
-      git: this.git,
-      werkmap,
-      voerTestenUit: this.voerTestenUit,
-      stop: this.abortController.signal,
-    });
-    this.actieveTaakId = volgende.id;
-    this.actieveUitdelen = uitdelen;
+    const signaal = this.abortController.signal;
     try {
-      const uitkomst = await uitdelen.verwerkVolgendeTaak();
-      const reden = 'melding' in uitkomst ? uitkomst.melding
-        : 'problemen' in uitkomst ? uitkomst.problemen.join('; ')
-        : 'reden' in uitkomst ? uitkomst.reden : uitkomst.soort;
-      this.log('taak_uitdelen', 'systeem', uitkomst.soort.toUpperCase(), `Taak ${uitkomst.taakId ?? volgende.id}: ${uitkomst.soort} (${String(reden).slice(0, 300)})`);
-      return uitkomst;
+      const lijst = await this.programmas();
+      for (const volgende of this.taken.lijst({ stand: 'klaargezet' })) {
+        const programmas = await this.kiesProgrammas(volgende.uitvoerder, lijst);
+        if (signaal.aborted || isKillSwitchActive() || this.werkmap() !== werkmap) return null;
+        if (!programmas) continue;
+        const uitdelen = new Uitdelen({
+          db: this.db,
+          uitvoerder: programmas.uitvoerder.id,
+          nakijker: programmas.nakijker.id,
+          programma: this.maakProgrammaFn(programmas.uitvoerder),
+          git: this.git,
+          werkmap,
+          voerTestenUit: this.voerTestenUit,
+          stop: this.abortController.signal,
+        });
+        this.actieveTaakId = volgende.id;
+        this.actieveUitdelen = uitdelen;
+        const uitkomst = await uitdelen.verwerkVolgendeTaak(volgende.id);
+        const reden = 'melding' in uitkomst ? uitkomst.melding
+          : 'problemen' in uitkomst ? uitkomst.problemen.join('; ')
+          : 'reden' in uitkomst ? uitkomst.reden : uitkomst.soort;
+        this.log('taak_uitdelen', 'systeem', uitkomst.soort.toUpperCase(), `Taak ${uitkomst.taakId ?? volgende.id}: ${uitkomst.soort} (${String(reden).slice(0, 300)})`);
+        return uitkomst;
+      }
+      return null;
     } finally {
       this.draaiend = false;
       this.actieveTaakId = null;
@@ -874,6 +884,10 @@ export async function handleChatTurn(
   const memoryCtx = getMemoryContext();
   const riskyCheck = checkPolicyRisk(cleanPrompt);
 
+  const stopBijNoodstop = () => {
+    if (isKillSwitchActive()) throw new Error('NOODSTOP is actief. De lopende vraag is gestopt.');
+  };
+
   const withHistory = (text: string) => (historyText ? `Eerder gesprek:\n${historyText}\n\nNieuwe vraag: ${text}` : text);
 
   let fullAnswer = '';
@@ -938,7 +952,8 @@ Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinke
         try {
           const a = await askFirst(order, { input: withHistory(cleanPrompt), system: lens.instruction, thinking: 'minimal' });
           return { name: `${lens.name} · ${a.model}`, model: a.model, text: a.text };
-        } catch {
+        } catch (err) {
+          if (err instanceof NoodstopError) throw err;
           return null;
         }
       })
@@ -1095,6 +1110,9 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
       timestamp: nowIso(),
     });
 
+    // Noodstop tijdens de controle: stoppen vóór er een kaart met een voorbeeld van het antwoord komt.
+    stopBijNoodstop();
+
     if (riskyCheck) {
       finalTaskStatus = 'approval';
       const apprInsert = db
@@ -1128,6 +1146,9 @@ ${riskyCheck ? 'BELANGRIJK: Maak alleen het concept klaar. De gebruiker voert he
       });
     }
   }
+
+  // Ging de noodstop aan terwijl er gewerkt werd, dan komt er geen antwoord.
+  stopBijNoodstop();
 
   steps.push({
     id: `step-ans-${Date.now()}`,

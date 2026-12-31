@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import os from 'node:os';
 import path from 'node:path';
 import {
   appendAudit,
@@ -29,6 +30,7 @@ import { startAchtergrondRondes } from './server/rondes.ts';
 import { handleChatTurn, meekijkenGegevens, runCitrepEvaluationRound, taakKoppeling } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
 import { appsKoppeling } from './server/apps.ts';
+import * as gsm from './server/gsm.ts';
 import type { LolaSettings, RouteType } from './src/types.ts';
 
 const isGetal = (w: unknown): w is number => typeof w === 'number' && Number.isFinite(w);
@@ -161,15 +163,31 @@ async function startServer() {
   // In AI Studio staat de controle op de herkomst uit, dus daar ook geen apps.
   if (!localOnly || inAiStudio) appsKoppeling.vergrendel();
 
-  // Een andere website in je browser mag Lola niet bedienen.
+  // Een andere website in je browser mag Lola niet bedienen. Een gsm op de eigen wifi
+  // mag dat wel, maar alleen na koppelen met een code van de pc (zie server/gsm.ts).
   app.use('/api', (req, res, next) => {
     const host = req.headers.host || '';
     const origin = req.headers.origin;
     const foreignHost = localOnly && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
     const foreignOrigin = !inAiStudio && origin !== undefined && origin.replace(/^https?:\/\//, '') !== host;
     if (foreignHost || foreignOrigin) return res.status(403).json({ error: 'Niet toegestaan vanaf deze plek.' });
+    const vanDePc = localOnly || gsm.isLokaalAdres(req.socket.remoteAddress);
+    if (!vanDePc && !inAiStudio && req.path !== '/gsm/koppel' && !gsm.isGeldigeSleutel(gsm.sleutelUitVerzoek(req.headers))) {
+      return res.status(401).json({ error: 'Deze gsm is niet gekoppeld. Open /gsm op de gsm en vul de code van de pc in.' });
+    }
     next();
   });
+
+  const isPcVerzoek = (req: express.Request) => localOnly || gsm.isLokaalAdres(req.socket.remoteAddress);
+  const lanAdres = (): string | null => {
+    if (localOnly || inAiStudio) return null;
+    for (const lijst of Object.values(os.networkInterfaces())) {
+      for (const i of lijst ?? []) {
+        if (i.family === 'IPv4' && !i.internal) return `http://${i.address}:${PORT}`;
+      }
+    }
+    return null;
+  };
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -599,6 +617,43 @@ async function startServer() {
     res.json({ killSwitch: isKillSwitchActive() });
   });
 
+  // ── Gsm koppelen (stap 10). Code maken en intrekken alleen op de pc; de gsm zelf
+  // gebruikt alleen POST /api/gsm/koppel en de pagina /gsm. ──
+  app.get('/api/gsm', (req, res) => {
+    if (!isPcVerzoek(req)) return res.status(403).json({ error: 'Alleen op de pc.' });
+    res.json({ sleutels: gsm.lijstSleutels(), adres: lanAdres() });
+  });
+
+  app.post('/api/gsm/code', (req, res) => {
+    if (!isPcVerzoek(req)) return res.status(403).json({ error: 'Alleen op de pc.' });
+    const code = gsm.maakCode();
+    appendAudit('gsm_code', 'gebruiker', 'OK', 'Koppelcode voor gsm gemaakt');
+    res.json({ code, seconden: Math.round(gsm.CODE_GELDIG_MS / 1000), adres: lanAdres() });
+  });
+
+  app.delete('/api/gsm/sleutel/:id', (req, res) => {
+    if (!isPcVerzoek(req)) return res.status(403).json({ error: 'Alleen op de pc.' });
+    if (!gsm.trekSleutelIn(Number(req.params.id))) {
+      return res.status(404).json({ error: 'Deze gsm staat niet in de lijst.' });
+    }
+    appendAudit('gsm_intrekken', 'gebruiker', 'OK', 'Sleutel van een gsm ingetrokken');
+    res.json({ ok: true, sleutels: gsm.lijstSleutels() });
+  });
+
+  app.post('/api/gsm/koppel', (req, res) => {
+    const uitkomst = gsm.koppel(req.body?.code, req.body?.naam);
+    if (!uitkomst.ok) {
+      return res.status(uitkomst.soort === 'pauze' ? 429 : 403).json({ error: uitkomst.bericht, soort: uitkomst.soort });
+    }
+    appendAudit('gsm_koppelen', 'gsm', 'OK', `Gsm gekoppeld: ${uitkomst.naam}`);
+    res.setHeader('Set-Cookie', `lola_gsm=${uitkomst.sleutel}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${365 * 24 * 3600}`);
+    res.json({ ok: true, naam: uitkomst.naam });
+  });
+
+  app.get('/gsm', (_req, res) => {
+    res.type('html').send(gsm.gsmPagina());
+  });
+
   // ── Vite dev middleware vs production dist ──
   if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--productie')) {
     // Alleen tijdens ontwikkelen: de productieversie heeft Vite niet nodig (en een installer dus ook niet).
@@ -636,6 +691,8 @@ async function startServer() {
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
+    const lan = lanAdres();
+    if (lan) console.log(`Voor een gekoppelde gsm: ${lan}/gsm`);
   });
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {

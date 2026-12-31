@@ -682,3 +682,49 @@ process.stdout.write('klaar');
     await new Promise((ok) => child.once('exit', ok));
   }
 });
+
+test('Een ontbrekende uitvoerder blokkeert geen andere taak en de juiste AI krijgt de juiste opdracht', async () => {
+  const { koppeling, taken, aanroepen } = maakKoppeling();
+  const wacht = taken.maak('voor later', { uitvoerder: 'agy' });
+  const nu = taken.maak('voor nu', { uitvoerder: 'opencode' });
+  const daarna = taken.maak('daarna');
+  const uitslagen = await Promise.all([koppeling.draaiEenRonde(), koppeling.draaiEenRonde()]);
+  assert.equal(uitslagen[0]?.taakId, nu.id);
+  assert.equal(uitslagen[1], null);
+  assert.equal(aanroepen[0].id, 'opencode');
+  assert.equal(taken.haal(wacht.id)?.stand, 'klaargezet');
+  assert.equal(taken.haal(daarna.id)?.stand, 'klaargezet');
+  assert.equal((await koppeling.draaiEenRonde())?.taakId, daarna.id);
+  assert.equal(await koppeling.draaiEenRonde(), null);
+});
+
+test('Een gestopte taak claimen pakt nooit de volgende taak', () => {
+  const { taken } = maakKoppeling();
+  const eerste = taken.maak('eerste', { uitvoerder: 'kilo' });
+  const tweede = taken.maak('tweede');
+  assert.equal(taken.neemVolgende('opencode', eerste.id), null);
+  taken.zet(eerste.id, 'wacht-op-ja');
+  taken.zet(eerste.id, 'gestopt');
+  assert.equal(taken.neemVolgende('kilo', eerste.id), null);
+  assert.equal(taken.haal(tweede.id)?.stand, 'klaargezet');
+});
+
+test('Een geblokkeerde wachtrij wacht rustig en ontwaakt bij gewijzigde instellingen', async (t) => {
+  const { koppeling, taken, zetWerkmap } = maakKoppeling();
+  zetWerkmap(null);
+  taken.maak('wachten');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rondes = t.mock.method(koppeling, 'draaiEenRonde');
+  koppeling.start();
+  t.mock.timers.tick(0);
+  await new Promise<void>((ok) => setImmediate(ok));
+  t.mock.timers.tick(14999);
+  assert.equal(rondes.mock.callCount(), 1);
+  koppeling.start();
+  t.mock.timers.tick(0);
+  assert.equal(rondes.mock.callCount(), 2);
+  koppeling.stop();
+  await new Promise<void>((ok) => setImmediate(ok));
+  t.mock.timers.tick(30000);
+  assert.equal(rondes.mock.callCount(), 2);
+});
