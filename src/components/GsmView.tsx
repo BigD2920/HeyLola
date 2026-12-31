@@ -30,6 +30,19 @@ export const GsmView: React.FC = () => {
 
   useEffect(() => {
     laad();
+    // Ververs de lijst stil, zodat een gsm die net koppelt meteen verschijnt.
+    const t = setInterval(() => {
+      fetch('/api/gsm')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d) {
+            setSleutels(d.sleutels ?? []);
+            setAdres(d.adres ?? null);
+          }
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(t);
   }, [laad]);
 
   useEffect(() => {
@@ -105,7 +118,7 @@ export const GsmView: React.FC = () => {
             </span>
           </div>
           <div className="text-xs mt-1" style={{ color: 'var(--lola-text-muted)' }}>
-            Open op de gsm <code>{adres}/gsm</code> en vul de code in.
+            Open op de gsm <code>{adres}/gsm</code> en vul de code in. Je browser toont eerst een waarschuwing over het eigen certificaat van Lola; ga verder om te koppelen.
           </div>
         </div>
       )}
@@ -140,7 +153,7 @@ export const GsmView: React.FC = () => {
       )}
 
       <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-        Praten via de microfoon van de gsm werkt alleen via https. Dat is nog niet gebouwd.
+        De gsm gebruikt https met een eigen certificaat van Lola. Daardoor werkt ook de microfoon in de browser van de gsm. Zonder koppeling blijft alles dicht.
       </p>
     </div>
   );
