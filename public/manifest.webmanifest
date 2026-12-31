@@ -1,0 +1,13 @@
+{
+  "name": "Hey Lola",
+  "short_name": "Hey Lola",
+  "display": "standalone",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/icoon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ]
+}
