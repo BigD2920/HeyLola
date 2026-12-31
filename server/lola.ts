@@ -432,11 +432,11 @@ export class TaakKoppeling {
     }
   }
 
-  private async kiesProgrammas(uitvoerder?: string | null): Promise<{
+  private async kiesProgrammas(uitvoerder?: string | null, lijst?: ProgrammaInstelling[]): Promise<{
     uitvoerder: ProgrammaInstelling;
     nakijker: ProgrammaInstelling;
   } | null> {
-    const bruikbaar = (await this.programmas()).filter((p) => p.aan && p.gevonden);
+    const bruikbaar = (lijst ?? await this.programmas()).filter((p) => p.aan && p.gevonden);
     const gewenst = uitvoerder
       ? bruikbaar.find((p) => p.id.toLowerCase() === uitvoerder!.toLowerCase())
       : bruikbaar[0];
@@ -625,18 +625,23 @@ export class TaakKoppeling {
     }
   }
 
-  private kick(): void {
-    if (!this.auto || this.gestopt || this.timer || isKillSwitchActive()) return;
+  private kick(wachttijd = 0): void {
+    if (!this.auto || this.gestopt || isKillSwitchActive()) return;
+    if (this.timer) {
+      if (wachttijd) return;
+      clearTimeout(this.timer);
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.draaiEenRonde().catch((err) => {
-        this.log('taak_uitdelen_fout', 'systeem', 'FOUT', `Uitdelen mislukt: ${err instanceof Error ? err.message : String(err)}`);
-      }).finally(() => {
+      void this.draaiEenRonde().catch((fout) => {
+        this.log('taak_uitdelen_fout', 'systeem', 'FOUT', `Uitdelen mislukt: ${String(fout instanceof Error ? fout.message : fout).slice(0, 300)}`);
+        return null;
+      }).then((resultaat) => {
         if (!this.gestopt && !isKillSwitchActive() && this.taken.lijst({ stand: 'klaargezet' }).length > 0) {
-          this.kick();
+          this.kick(resultaat ? 0 : 15000);
         }
       });
-    }, 0);
+    }, wachttijd);
     this.timer.unref?.();
   }
 
@@ -644,30 +649,35 @@ export class TaakKoppeling {
     if (this.draaiend || this.gestopt || isKillSwitchActive()) return null;
     const werkmap = this.werkmap();
     if (!werkmap) return null;
-    const volgende = this.taken.lijst({ stand: 'klaargezet' })[0];
-    if (!volgende) return null;
-    const programmas = await this.kiesProgrammas(volgende.uitvoerder);
-    if (!programmas) return null;
+    if (!this.taken.lijst({ stand: 'klaargezet' }).length) return null;
     this.draaiend = true;
-    const uitdelen = new Uitdelen({
-      db: this.db,
-      uitvoerder: programmas.uitvoerder.id,
-      nakijker: programmas.nakijker.id,
-      programma: this.maakProgrammaFn(programmas.uitvoerder),
-      git: this.git,
-      werkmap,
-      voerTestenUit: this.voerTestenUit,
-      stop: this.abortController.signal,
-    });
-    this.actieveTaakId = volgende.id;
-    this.actieveUitdelen = uitdelen;
+    const signaal = this.abortController.signal;
     try {
-      const uitkomst = await uitdelen.verwerkVolgendeTaak();
-      const reden = 'melding' in uitkomst ? uitkomst.melding
-        : 'problemen' in uitkomst ? uitkomst.problemen.join('; ')
-        : 'reden' in uitkomst ? uitkomst.reden : uitkomst.soort;
-      this.log('taak_uitdelen', 'systeem', uitkomst.soort.toUpperCase(), `Taak ${uitkomst.taakId ?? volgende.id}: ${uitkomst.soort} (${String(reden).slice(0, 300)})`);
-      return uitkomst;
+      const lijst = await this.programmas();
+      for (const volgende of this.taken.lijst({ stand: 'klaargezet' })) {
+        const programmas = await this.kiesProgrammas(volgende.uitvoerder, lijst);
+        if (signaal.aborted || isKillSwitchActive() || this.werkmap() !== werkmap) return null;
+        if (!programmas) continue;
+        const uitdelen = new Uitdelen({
+          db: this.db,
+          uitvoerder: programmas.uitvoerder.id,
+          nakijker: programmas.nakijker.id,
+          programma: this.maakProgrammaFn(programmas.uitvoerder),
+          git: this.git,
+          werkmap,
+          voerTestenUit: this.voerTestenUit,
+          stop: this.abortController.signal,
+        });
+        this.actieveTaakId = volgende.id;
+        this.actieveUitdelen = uitdelen;
+        const uitkomst = await uitdelen.verwerkVolgendeTaak(volgende.id);
+        const reden = 'melding' in uitkomst ? uitkomst.melding
+          : 'problemen' in uitkomst ? uitkomst.problemen.join('; ')
+          : 'reden' in uitkomst ? uitkomst.reden : uitkomst.soort;
+        this.log('taak_uitdelen', 'systeem', uitkomst.soort.toUpperCase(), `Taak ${uitkomst.taakId ?? volgende.id}: ${uitkomst.soort} (${String(reden).slice(0, 300)})`);
+        return uitkomst;
+      }
+      return null;
     } finally {
       this.draaiend = false;
       this.actieveTaakId = null;
