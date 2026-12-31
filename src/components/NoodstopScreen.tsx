@@ -13,13 +13,11 @@ export const NoodstopScreen: React.FC<NoodstopScreenProps> = ({ onReenable, busy
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="noodstop-title"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center"
+      className="fixed inset-0 z-50 overflow-y-auto flex flex-col items-center p-6 text-center [justify-content:safe_center]"
       style={{ backgroundColor: '#7F1D1D', color: '#FEF2F2' }}
     >
       <div className="max-w-md w-full flex flex-col items-center gap-6">
-        <div className="p-4 rounded-3xl bg-black/25 border border-red-300/25">
-          <KeeshondMascot state="noodstop" size={128} />
-        </div>
+        <KeeshondMascot state="noodstop" size="clamp(120px, 30vh, 240px)" />
 
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 text-red-200 text-sm font-medium">

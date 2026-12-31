@@ -192,7 +192,8 @@
     ],
     "mag": [
       "^tests/extra-4-toestemming\\.test\\.ts$",
-      "^server/toestemming\\.ts$"
+      "^server/toestemming\\.ts$",
+      "^tests/toestemming\\.test\\.ts$"
     ],
     "test": true,
     "extra": true
@@ -307,5 +308,89 @@
     ],
     "test": true,
     "extra": true
+  },
+  "14-indexen": {
+    "naam": "Stap 14: snellere takenlijst (#596)",
+    "titel": "perf: indexen op de takenlijst (#596)",
+    "na": [],
+    "mag": [
+      "^server/taken\\.ts$",
+      "^tests/14-indexen\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "15-logfilter": {
+    "naam": "Stap 15: geheimen uit de logs (#596)",
+    "titel": "feat: filter dat sleutels uit logregels haalt (#596)",
+    "na": [],
+    "mag": [
+      "^server/logfilter\\.ts$",
+      "^tests/15-logfilter\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "16-scherm": {
+    "naam": "Stap 16: sneller en toegankelijker scherm (#597)",
+    "titel": "perf: instellingen later laden en antwoorden voorlezen voor schermlezers (#597)",
+    "na": [],
+    "mag": [
+      "^src/App\\.tsx$"
+    ],
+    "test": false
+  },
+  "17-kaarten": {
+    "naam": "Stap 17: gegevens voor de kaartketen (#541)",
+    "titel": "feat: rekenfunctie voor de workflow als kaartketen (#541)",
+    "na": [],
+    "mag": [
+      "^src/kaartketen\\.ts$",
+      "^tests/17-kaarten\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "18-model": {
+    "naam": "Stap 18: snel standaardmodel (#613)",
+    "titel": "fix: snel gratis standaardmodel en sneller doorschakelen (#613)",
+    "na": [],
+    "mag": [
+      "^server/(db|ai)\\.ts$",
+      "^tests/18-model\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "19-icoon": {
+    "naam": "Stap 19: eigen icoon en app-manifest (#614)",
+    "titel": "feat: eigen icoon en manifest voor Hey Lola (#614)",
+    "na": [],
+    "mag": [
+      "^public/(icoon\\.svg|manifest\\.webmanifest)$",
+      "^index\\.html$",
+      "^tests/19-icoon\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "20-venster": {
+    "naam": "Stap 20: starten als eigen venster (#614)",
+    "titel": "feat: Hey Lola opent als eigen venster zonder tabbladen (#614)",
+    "na": [],
+    "mag": [
+      "^scripts/(start\\.mjs|launcher\\.cjs|venster\\.cjs)$",
+      "^installer/(hey-lola\\.nsi|start-lola\\.cmd)$",
+      "^\\.github/workflows/windows-installer\\.yml$",
+      "^tests/20-venster\\.test\\.ts$"
+    ],
+    "test": true
+  },
+  "23-antigravity": {
+    "naam": "Stap 23: Antigravity op stoel 2 (#521)",
+    "titel": "feat: Antigravity als controle op stoel 2, standaard uit (#521)",
+    "na": [
+      "18-model"
+    ],
+    "mag": [
+      "^server/(managers|lola|db|programma)\\.ts$",
+      "^tests/23-antigravity.*\\.(test\\.ts|mjs)$"
+    ],
+    "test": true
   }
 }
