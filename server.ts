@@ -153,10 +153,14 @@ function keurInstellingen(
 async function verrijkSettings(settings: ReturnType<typeof getSettings>) {
   // Kiezen welke programma's gevonden zijn mag nooit /api/status laten omvallen:
   // de status bepaalt of Hey Lola bruikbaar is, ook als een programma zoek is.
+  let skills = settings.skills;
   try {
-    return { ...settings, programmas: await taakKoppeling.programmas() };
+    skills = statusSkills();
+  } catch { /* behoud huidige lijst bij leesfout */ }
+  try {
+    return { ...settings, skills, programmas: await taakKoppeling.programmas() };
   } catch {
-    return settings;
+    return { ...settings, skills };
   }
 }
 

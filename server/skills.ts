@@ -86,12 +86,17 @@ export function leesSkills(map: string): {
 
   const skills: GelezenSkill[] = [];
   const overgeslagen: Array<{ id: string; reden: string }> = [];
+  const gezienIds = new Set<string>();
   const basis = path.resolve(map);
 
   for (const naam of mappen) {
     const id = normaliseerSkillId(naam);
     if (!id) {
       overgeslagen.push({ id: naam.slice(0, 40), reden: 'ongeldige mapnaam' });
+      continue;
+    }
+    if (gezienIds.has(id)) {
+      overgeslagen.push({ id, reden: 'dubbele skillnaam' });
       continue;
     }
     const bestand = path.resolve(basis, naam, 'SKILL.md');
@@ -127,6 +132,7 @@ export function leesSkills(map: string): {
       overgeslagen.push({ id, reden: uitkomst.fout });
       continue;
     }
+    gezienIds.add(id);
     skills.push({ id, ...uitkomst.skill });
   }
 
@@ -180,7 +186,7 @@ export function zetSkillAan(
   return { ok: true, skill: { ...skill, aan } };
 }
 
-/** Voor /api/status: dezelfde skills als /api/skills, in het oude instellingen-formaat. */
+/** Voor /api/status en /api/settings: dezelfde skills als /api/skills, in het oude instellingen-formaat. */
 export function statusSkills(opties: SkillsOpties = {}): Array<{
   id: string;
   name: string;
@@ -193,4 +199,78 @@ export function statusSkills(opties: SkillsOpties = {}): Array<{
     description: s.beschrijving,
     enabled: s.aan,
   }));
+}
+
+export const SKILL_INSTRUCTIE_MAX_TEKENS = 6000;
+
+function leesSkillLichaam(map: string, id: string): string {
+  const basis = path.resolve(map);
+  let mappen: string[] = [];
+  try {
+    mappen = fs.readdirSync(basis, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+    return '';
+  }
+  const mapNaam = mappen.find((m) => normaliseerSkillId(m) === id);
+  if (!mapNaam) return '';
+  const bestand = path.resolve(basis, mapNaam, 'SKILL.md');
+  if (!bestand.startsWith(basis + path.sep)) return '';
+  try {
+    const stat = fs.lstatSync(bestand);
+    if (!stat.isFile() || stat.size > SKILL_MAX_BYTES) return '';
+    const regels = fs.readFileSync(bestand, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
+    const eind = regels.findIndex((r, i) => i > 0 && r.trim() === '---');
+    if (eind < 0) return '';
+    return regels.slice(eind + 1).join('\n').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Bundelt de instructies van alle aangezette skills voor in het gesprek met Lola.
+ * Begrensd op SKILL_INSTRUCTIE_MAX_TEKENS; skills met mail/betalen krijgen een harde veiligheidsregel.
+ */
+export function actieveSkillInstructies(opties: SkillsOpties = {}): {
+  tekst: string;
+  namen: string[];
+  vraagtJa: boolean;
+} {
+  const map = opties.map ?? skillsMap();
+  const actief = lijstSkills(opties).filter((s) => s.aan);
+  if (actief.length === 0) return { tekst: '', namen: [], vraagtJa: false };
+
+  const blokken: string[] = [];
+  const namen: string[] = [];
+  let vraagtJa = false;
+  let totaal = 0;
+
+  for (const s of actief) {
+    if (s.vraagtJa) vraagtJa = true;
+    const lichaam = leesSkillLichaam(map, s.id);
+    const inhoud = lichaam || s.beschrijving;
+    if (!inhoud) continue;
+    const blok = `### Skill: ${s.naam}${s.vraagtJa ? ' (vraagt altijd eerst een ja)' : ''}\n${inhoud}`;
+    if (totaal + blok.length > SKILL_INSTRUCTIE_MAX_TEKENS) {
+      const rest = SKILL_INSTRUCTIE_MAX_TEKENS - totaal;
+      if (rest > 80) {
+        blokken.push(blok.slice(0, rest - 1).trimEnd() + '…');
+        namen.push(s.naam);
+      }
+      break;
+    }
+    blokken.push(blok);
+    namen.push(s.naam);
+    totaal += blok.length + 2;
+  }
+
+  if (blokken.length === 0) return { tekst: '', namen: [], vraagtJa };
+  const waarschuwing = vraagtJa
+    ? '\nVeiligheidsregel: voor mail of betalen voer je nooit zelf iets uit; vraag altijd eerst om een expliciet ja van de gebruiker.'
+    : '';
+  return {
+    tekst: `Actieve skills van de gebruiker (volg deze waar ze passen bij de vraag):\n${blokken.join('\n\n')}${waarschuwing}`,
+    namen,
+    vraagtJa,
+  };
 }

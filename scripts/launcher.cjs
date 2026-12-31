@@ -49,7 +49,7 @@ async function main() {
     return waarde.length > 0 && !waarde.startsWith('MY_');
   });
   if (!heeftSleutel) {
-    console.log(`\nVul in ${envBestand} minstens een gratis sleutel in en start Hey Lola opnieuw.`);
+    console.log(`\nGeen AI-sleutel gevonden. Je kunt meteen een gratis sleutel invullen in de browser bij Instellingen -> AI-sleutels (of in ${envBestand}).`);
   }
 
   if (await isLola()) {
