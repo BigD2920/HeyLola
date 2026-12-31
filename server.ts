@@ -240,7 +240,11 @@ async function startServer() {
   });
 
   app.get('/api/programmas', async (_req, res) => {
-    res.json({ programmas: await taakKoppeling.programmas() });
+    try {
+      res.json({ programmas: await taakKoppeling.programmas() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Programma\'s konden niet worden gelezen.' });
+    }
   });
 
   app.get('/api/taken', (_req, res) => {
@@ -375,7 +379,12 @@ async function startServer() {
     }
     const decision: 'approved' | 'rejected' = gekozen;
 
-    const taakBesluit = await taakKoppeling.goedkeur(id, decision);
+    let taakBesluit: Awaited<ReturnType<typeof taakKoppeling.goedkeur>>;
+    try {
+      taakBesluit = await taakKoppeling.goedkeur(id, decision);
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Goedkeuring kon niet worden verwerkt.' });
+    }
     if (taakBesluit.behandeld) {
       if (!taakBesluit.ok) {
         return res.status(400).json({ error: taakBesluit.reden || 'Goedkeuring geweigerd.', approvals: getApprovals() });
@@ -552,15 +561,23 @@ async function startServer() {
   });
 
   app.get('/api/settings', async (_req, res) => {
-    res.json({ settings: await verrijkSettings(getSettings()) });
+    try {
+      res.json({ settings: await verrijkSettings(getSettings()) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Instellingen konden niet worden gelezen.' });
+    }
   });
 
   app.put('/api/settings', async (req, res) => {
     const gekeurd = keurInstellingen(req.body);
     if (!gekeurd.ok) return res.status(400).json({ error: gekeurd.fout });
-    const updated = await verrijkSettings(saveSettings(gekeurd.waarde));
-    taakKoppeling.start();
-    res.json({ settings: updated });
+    try {
+      const updated = await verrijkSettings(saveSettings(gekeurd.waarde));
+      taakKoppeling.start();
+      res.json({ settings: updated });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Instellingen konden niet worden bewaard.' });
+    }
   });
 
   app.post('/api/autostart', (req, res) => {
@@ -619,6 +636,20 @@ async function startServer() {
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
+  });
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Poort ${PORT} is al in gebruik. Sluit het andere programma of kies een andere poort.`);
+    } else {
+      console.error(`De server kon niet starten: ${err.message}`);
+    }
+    taakKoppeling.stop();
+    stopAchtergrond();
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', (reden) => {
+    console.error('Onverwachte fout in de achtergrond:', reden instanceof Error ? reden.message : String(reden));
   });
 
   const sluitAf = () => {
