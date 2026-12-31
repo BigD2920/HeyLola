@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { AchtergrondOmgeving, RondeStand } from '../server/rondes.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -63,7 +64,7 @@ const {
   saveSettings,
   setKillSwitch,
 } = await import('../server/db.ts');
-const { achtergrondControle, lokaleDag, magRonde, startAchtergrondRondes } = await import('../server/rondes.ts');
+const { achtergrondControle, lokaleDag, magRonde, startAchtergrondRondes, volgendeControle } = await import('../server/rondes.ts');
 const { runCitrepEvaluationRound } = await import('../server/lola.ts');
 
 const standaardAntwoord = antwoord;
@@ -260,4 +261,194 @@ test('achtergrondtimer crasht niet als de database op slot zit, en probeert over
   await wachtOp(() => gepland.length >= 2);
   assert.equal(gepland[1].ms, 60_000);
   stop();
+});
+
+function rondeStand(over: Partial<RondeStand> = {}): RondeStand {
+  const nu = new Date(2026, 11, 28, 12, 0, 0);
+  return {
+    schakelaar: true,
+    dag: lokaleDag(nu),
+    rondesVandaag: 0,
+    laatsteVraag: null,
+    bruikbareFamilies: 2,
+    noodstop: false,
+    rondeBezig: false,
+    ...over,
+  };
+}
+
+function maakOmgeving(
+  standOver: Partial<RondeStand> = {},
+  omgevingOver: { voerRondeUit?: () => Promise<unknown>; meld?: (tekst: string) => void } = {}
+): AchtergrondOmgeving {
+  const nu = new Date(2026, 11, 28, 12, 0, 0);
+  const stand = rondeStand(standOver);
+  return {
+    nu: () => nu,
+    stand: () => stand,
+    voerRondeUit: async () => {},
+    plan: () => ({ unref: () => {}, annuleer: () => {} }),
+    meld: () => {},
+    ...omgevingOver,
+  };
+}
+
+function volgendeTijd(resultaat: Date | null, verwacht: Date): void {
+  assert.ok(resultaat instanceof Date, 'er moet een geldige Date worden teruggegeven');
+  if (!resultaat) throw new Error('geen tijd');
+  assert.equal(resultaat.getTime(), verwacht.getTime());
+}
+
+test('magRonde weigert op alle grensgevallen met de exacte reden', () => {
+  const nu = new Date(2026, 11, 28, 12, 0, 0);
+
+  assert.equal(magRonde(nu, rondeStand({ schakelaar: false })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ schakelaar: false })).reden, 'de schakelaar voor achtergrondrondes staat uit');
+
+  assert.equal(magRonde(nu, rondeStand({ noodstop: true })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ noodstop: true })).reden, 'de noodstop staat aan');
+
+  assert.equal(magRonde(nu, rondeStand({ rondeBezig: true })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ rondeBezig: true })).reden, 'er loopt al een ronde');
+
+  assert.equal(magRonde(nu, rondeStand({ bruikbareFamilies: 0 })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ bruikbareFamilies: 0 })).reden, 'er zijn minder dan twee AI-families bruikbaar');
+
+  assert.equal(magRonde(nu, rondeStand({ bruikbareFamilies: 1 })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ bruikbareFamilies: 2 })).mag, true);
+
+  assert.equal(magRonde(nu, rondeStand({ rondesVandaag: 3 })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ rondesVandaag: 3 })).reden, 'er zijn vandaag al drie rondes geweest');
+
+  assert.equal(magRonde(nu, rondeStand({ dag: '2026-12-27', rondesVandaag: 3 })).mag, true);
+
+  const toekomst = new Date(nu.getTime() + 60 * 60_000);
+  assert.equal(magRonde(nu, rondeStand({ laatsteVraag: toekomst })).mag, false);
+  assert.equal(magRonde(nu, rondeStand({ laatsteVraag: toekomst })).reden, 'het is minder dan vijf minuten na een vraag van de gebruiker');
+
+  const preciesVijf = new Date(nu.getTime() - 5 * 60_000);
+  assert.equal(magRonde(nu, rondeStand({ laatsteVraag: preciesVijf })).mag, true);
+
+  assert.equal(magRonde(new Date(NaN) as unknown as Date, rondeStand()).mag, false);
+  assert.equal(magRonde(new Date(NaN) as unknown as Date, rondeStand()).reden, 'het is buiten de toegestane tijd (07:00 tot 23:00)');
+});
+
+test('volgendeControle geeft exacte Date-tijden en null bij blokkades', () => {
+  const nu = new Date(2026, 11, 28, 12, 0, 0);
+
+  assert.equal(volgendeControle(nu, rondeStand({ schakelaar: false })), null);
+  assert.equal(volgendeControle(nu, rondeStand({ noodstop: true })), null);
+  assert.equal(volgendeControle(nu, rondeStand({ rondeBezig: true })), null);
+  assert.equal(volgendeControle(nu, rondeStand({ bruikbareFamilies: 0 })), null);
+  assert.equal(volgendeControle(nu, rondeStand({ bruikbareFamilies: 1 })), null);
+
+  volgendeTijd(volgendeControle(nu, rondeStand()), nu);
+
+  volgendeTijd(volgendeControle(new Date(2026, 11, 28, 6, 59), rondeStand()), new Date(2026, 11, 28, 7, 0, 0));
+  volgendeTijd(volgendeControle(new Date(2026, 11, 28, 23, 0), rondeStand()), new Date(2026, 11, 29, 7, 0, 0));
+  volgendeTijd(volgendeControle(nu, rondeStand({ rondesVandaag: 3 })), new Date(2026, 11, 29, 7, 0, 0));
+
+  volgendeTijd(
+    volgendeControle(nu, rondeStand({ dag: '2026-12-27', rondesVandaag: 3 })),
+    nu
+  );
+
+  const vraagToekomst = new Date(nu.getTime() + 30 * 60_000);
+  volgendeTijd(volgendeControle(nu, rondeStand({ laatsteVraag: vraagToekomst })), new Date(vraagToekomst.getTime() + 5 * 60_000));
+
+  const vraagLate = new Date(2026, 11, 28, 22, 56);
+  volgendeTijd(volgendeControle(new Date(2026, 11, 28, 12, 0), rondeStand({ laatsteVraag: vraagLate })), new Date(2026, 11, 29, 7, 0, 0));
+
+  const vraagNet = new Date(nu.getTime() - 2 * 60_000);
+  volgendeTijd(volgendeControle(nu, rondeStand({ laatsteVraag: vraagNet })), new Date(2026, 11, 28, 12, 3, 0));
+});
+
+test('achtergrondControle weigert als de schakelaar uit staat', async () => {
+  const resultaat = await achtergrondControle(maakOmgeving({ schakelaar: false }));
+  assert.equal(resultaat.rondeGestart, false);
+  assert.equal(resultaat.reden, 'de schakelaar voor achtergrondrondes staat uit');
+  assert.equal(resultaat.volgendeMs, 60_000);
+});
+
+test('achtergrondControle weigert als de kill-switch aan staat', async () => {
+  const resultaat = await achtergrondControle(maakOmgeving({ noodstop: true }));
+  assert.equal(resultaat.rondeGestart, false);
+  assert.equal(resultaat.reden, 'de noodstop staat aan');
+  assert.equal(resultaat.volgendeMs, 60_000);
+});
+
+test('achtergrondControle weigert zonder bruikbare families', async () => {
+  const resultaat = await achtergrondControle(maakOmgeving({ bruikbareFamilies: 0 }));
+  assert.equal(resultaat.rondeGestart, false);
+  assert.equal(resultaat.reden, 'er zijn minder dan twee AI-families bruikbaar');
+  assert.equal(resultaat.volgendeMs, 60_000);
+});
+
+test('achtergrondControle weigert als de dagteller vol is', async () => {
+  const resultaat = await achtergrondControle(maakOmgeving({ rondesVandaag: 3 }));
+  assert.equal(resultaat.rondeGestart, false);
+  assert.equal(resultaat.reden, 'er zijn vandaag al drie rondes geweest');
+  assert.equal(resultaat.volgendeMs, 60_000);
+});
+
+test('achtergrondControle vangt een databasefout op en plant een nieuwe poging', async () => {
+  const meldingen: string[] = [];
+  const resultaat = await achtergrondControle(
+    maakOmgeving(
+      {},
+      { voerRondeUit: async () => { throw new Error('database is locked'); }, meld: (t) => meldingen.push(t) }
+    )
+  );
+  assert.equal(resultaat.rondeGestart, false);
+  assert.equal(resultaat.reden, 'database is locked');
+  assert.equal(meldingen[0], 'Achtergrondronde gestopt: database is locked');
+  assert.ok(resultaat.volgendeMs >= 1_000 && resultaat.volgendeMs <= 60_000);
+});
+
+test('achtergrondControle voert een ronde uit en meldt het', async () => {
+  let uitgevoerd = 0;
+  const meldingen: string[] = [];
+  const resultaat = await achtergrondControle(
+    maakOmgeving(
+      {},
+      { voerRondeUit: async () => { uitgevoerd += 1; }, meld: (t) => meldingen.push(t) }
+    )
+  );
+  assert.equal(resultaat.rondeGestart, true);
+  assert.equal(resultaat.reden, 'ronde uitgevoerd');
+  assert.equal(uitgevoerd, 1);
+  assert.equal(meldingen[0], 'Achtergrondronde uitgevoerd');
+  assert.ok(resultaat.volgendeMs >= 1_000 && resultaat.volgendeMs <= 60_000);
+});
+
+test('achtergrondControle vangt een crash halverwege een ronde op', async () => {
+  let gestart = false;
+  const resultaat = await achtergrondControle(
+    maakOmgeving(
+      {},
+      {
+        voerRondeUit: async () => {
+          gestart = true;
+          throw new Error('crash halverwege');
+        },
+      }
+    )
+  );
+  assert.equal(gestart, true);
+  assert.equal(resultaat.rondeGestart, false);
+  assert.equal(resultaat.reden, 'crash halverwege');
+});
+
+test('startAchtergrondRondes stoppen twee keer is veilig', () => {
+  const omgeving = maakOmgeving({ rondesVandaag: 3 });
+  const stop = startAchtergrondRondes(omgeving);
+  stop();
+  stop();
+});
+
+test('lokaleDag werkt op zomer- en wintertijdgrenzen', () => {
+  assert.equal(lokaleDag(new Date(2026, 2, 29, 2, 0)), '2026-03-29'); // zomertijd ingaan
+  assert.equal(lokaleDag(new Date(2026, 2, 29, 3, 0)), '2026-03-29');
+  assert.equal(lokaleDag(new Date(2026, 9, 25, 3, 0)), '2026-10-25'); // wintertijd ingaan
+  assert.equal(lokaleDag(new Date(2026, 9, 25, 2, 0)), '2026-10-25');
 });
