@@ -20,6 +20,7 @@ import type {
   WorkflowStep,
 } from '../src/types.ts';
 import { lokaleDag } from './rondes.ts';
+import { Taken } from './taken.ts';
 import type { RondeStand } from './rondes.ts';
 
 const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
@@ -31,8 +32,9 @@ const KILL_SWITCH_PATH = path.join(DATA_DIR, 'KILL_SWITCH');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
+// Een tweede proces (of Windows dat de vorige nog afsluit) mag niet meteen "database is locked" geven.
 db.exec('PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 // Exact 8 core tables from the Hey Lola specification + supporting session/settings/audit tables
@@ -221,25 +223,25 @@ export const DEFAULT_SETTINGS: LolaSettings = {
       id: 'samenvatten',
       name: 'Kort samenvatten',
       description: 'Vat lange teksten en vergaderingen samen in maximaal 4 regels.',
-      enabled: true,
+      enabled: false,
     },
     {
       id: 'denktank',
       name: 'Denktank vergelijker',
       description: 'Zet 3 AI-perspectieven naast elkaar en maakt één Nederlands overzicht.',
-      enabled: true,
+      enabled: false,
     },
     {
       id: 'concept-mail',
       name: 'Veilige concept-mail',
       description: 'Schrijft een concept-mail maar wacht altijd op jouw goedkeuring vóór verzenden.',
-      enabled: true,
+      enabled: false,
     },
     {
       id: 'planning',
       name: 'Stappenplan & risico-check',
       description: 'Splits grote opdrachten op via Stoel 1 (plan) en Stoel 2 (verdelen).',
-      enabled: true,
+      enabled: false,
     },
   ],
   managerInstelling: { enabled: false, dagMaximum: 10 },
@@ -439,11 +441,20 @@ seedIfEmpty();
 
 // ── Query helpers ──
 
+/**
+ * De skills zijn nog niet gebouwd: het scherm zet ze hard op uit. De server zegt
+ * hetzelfde, ook als een oude bewaarde instelling "aan" zei. Zo kan /api/status
+ * nooit iets beloven wat er niet is.
+ */
+function metSkillsUit(instellingen: LolaSettings): LolaSettings {
+  return { ...instellingen, skills: (instellingen.skills ?? []).map((s) => ({ ...s, enabled: false })) };
+}
+
 export function getSettings(): LolaSettings {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'app_settings'").get() as { value: string } | undefined;
   if (!row) return { ...DEFAULT_SETTINGS };
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(row.value) };
+    return metSkillsUit({ ...DEFAULT_SETTINGS, ...(JSON.parse(row.value) as Partial<LolaSettings>) });
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -479,9 +490,10 @@ export function saveSettings(partial: Partial<LolaSettings>): LolaSettings {
       };
     });
   }
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(merged));
+  const eerlijk = metSkillsUit(merged);
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?)").run(JSON.stringify(eerlijk));
   appendAudit('settings_update', 'gebruiker', 'OK', `Instellingen bijgewerkt: ${Object.keys(partial).join(', ')}`);
-  return merged;
+  return eerlijk;
 }
 
 function normaliseerMaximum(gegeven: number | undefined): number {
@@ -644,10 +656,31 @@ export function getRecentTasks(limit = 5): TaskRecord[] {
     title: r.title,
     route_type: r.route_type,
     status: r.status,
-    steps: JSON.parse(r.steps_json) as WorkflowStep[],
+    steps: leesStappen(r.steps_json),
     created_at: r.created_at,
     updated_at: r.updated_at,
   }));
+}
+
+/**
+ * Stappen uit de database lezen. Is de tekst beschadigd, dan geven we een lege
+ * lijst terug in plaats van het hele scherm te laten crashen.
+ */
+function leesStappen(stepsJson: string): WorkflowStep[] {
+  try {
+    const gelezen = JSON.parse(stepsJson);
+    return Array.isArray(gelezen) ? (gelezen as WorkflowStep[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+let takenWinkel: Taken | null = null;
+
+/** De tabel `taken` uit stap 5, voor het scherm Meekijken en de API. */
+export function getTaken(): Taken {
+  takenWinkel ??= new Taken(db);
+  return takenWinkel;
 }
 
 export const ALLOWED_ENV_KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY'];
@@ -992,6 +1025,10 @@ export function getManagerSeats(): ManagerSeatStatus[] {
   const eerste = free[0];
   const tweede = free.find((c) => c.family !== eerste?.family) || eerste;
   const modelOf = (stand?: CitrepCandidate): string => stand?.model ?? 'niemand';
+  // Zonder één AI met een sleutel is er geen invaller: de stoel is gewoon leeg.
+  // "Invaller actief" zou dan liegen, want er is niemand die het werk doet.
+  const geenAi = free.length === 0;
+  const leegReden = 'Er is nog geen AI gekoppeld; deze stoel is leeg.';
 
   const reden = (): string => {
     if (!instelling.enabled) return 'Claude staat uit; de beste gratis AI valt in.';
@@ -1005,8 +1042,8 @@ export function getManagerSeats(): ManagerSeatStatus[] {
       role: 'Plan',
       primaryName: 'Claude',
       activeName: toegestaan ? 'claude' : modelOf(eerste),
-      isInvaller: !toegestaan,
-      invallerReason: toegestaan ? undefined : reden(),
+      isInvaller: !toegestaan && !geenAi,
+      invallerReason: toegestaan ? undefined : geenAi ? leegReden : reden(),
       callsToday: gebruik,
       verbruikToday: gebruik,
       dagMaximum: maximum,
@@ -1017,10 +1054,10 @@ export function getManagerSeats(): ManagerSeatStatus[] {
       role: 'Controle',
       primaryName: 'Antigravity',
       activeName: toegestaan ? 'claude' : modelOf(tweede),
-      isInvaller: !toegestaan,
+      isInvaller: !toegestaan && !geenAi,
       invallerReason: toegestaan
         ? 'Antigravity is nog niet gekoppeld; Claude doet de controle.'
-        : reden(),
+        : geenAi ? leegReden : reden(),
       callsToday: gebruik,
       verbruikToday: gebruik,
       dagMaximum: maximum,

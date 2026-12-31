@@ -15,7 +15,17 @@ const STIL_MS = 90_000, TAAK_MS = 15 * 60_000;
 const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const slaap = (ms) => new Promise((r) => setTimeout(r, ms)), log = (s) => appendFileSync(`${hier}\\lokaal.log`, `${new Date().toISOString()} ${s}\n`);
 const git = (map, ...a) => spawnSync("git", ["-C", map, ...a], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
-const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim(), "i");
+// De lijst met privéwoorden staat bewust niet in de repo. Ontbreekt ze, dan mag
+// dat het script niet tegenhouden; "$^" matcht niets, dus de controle slaapt.
+const leesPrive = () => {
+  try {
+    const t = readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim();
+    if (t) return t;
+  } catch {}
+  console.warn("Geen prive-woorden.txt gevonden: de privéwoord-controle staat uit.");
+  return "$^";
+};
+const PRIVE = new RegExp(leesPrive(), "i");
 const gedaan = js("lokaal-gedaan.json", { gezien: {}, goed: 0, mis: 0, herstarts: 0, nr: 0 }), bewaar = () => writeFileSync(`${hier}\\lokaal-gedaan.json`, JSON.stringify(gedaan));
 
 // --- stand en pauze ---

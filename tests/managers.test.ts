@@ -19,10 +19,11 @@ after(() => {
   for (const map of opruimen) fs.rmSync(map, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-const { KLAUDE_ARGUMENTEN, MANAGER_TIJDSLIMIET_MS, claudeMetVallback, maakClaudeProgramma, claudeProgrammaOpties, getManagerInstellingen, saveManagerInstellingen } =
+const { CLAUDE_ARGUMENTEN, MANAGER_TIJDSLIMIET_MS, claudeMetVallback, maakClaudeProgramma, claudeProgrammaOpties, getManagerInstellingen, saveManagerInstellingen } =
   await import('../server/managers.ts');
 const { db, managerGebruik, managerCooldownTot, reserveManager, setManagerCooldownTot } = await import('../server/db.ts');
 const { maakProgramma } = await import('../server/programma.ts');
+type Programma = import('../server/programma.ts').Programma;
 const { DatabaseSync } = await import('node:sqlite');
 
 // Eén vast moment per testrun: zo springt de dagteller niet om als een test net over middernacht loopt.
@@ -44,15 +45,15 @@ function gratis(tekst = 'gratis antwoord', model = 'gratis-model', familie = 'gr
 }
 
 test('Claude krijgt de vaste argumenten en de vraag via stdin', async () => {
-  assert.deepEqual([...KLAUDE_ARGUMENTEN], ['-p', '--output-format', 'text', '--tools', '']);
+  assert.deepEqual([...CLAUDE_ARGUMENTEN], ['-p', '--output-format', 'text', '--tools', '']);
   assert.equal(MANAGER_TIJDSLIMIET_MS, 90_000);
   assert.equal(claudeProgrammaOpties().commando, 'claude');
-  assert.deepEqual(claudeProgrammaOpties().vasteArgumenten, [...KLAUDE_ARGUMENTEN]);
+  assert.deepEqual(claudeProgrammaOpties().vasteArgumenten, [...CLAUDE_ARGUMENTEN]);
 
   const args = await maakProgramma({
     id: 'nep-args',
     commando: process.execPath,
-    vasteArgumenten: [NEP, 'argv', ...KLAUDE_ARGUMENTEN],
+    vasteArgumenten: [NEP, 'argv', ...CLAUDE_ARGUMENTEN],
   }).vraag('vraag', {
     tijdslimietMs: 5000,
     map: basis,
@@ -61,13 +62,13 @@ test('Claude krijgt de vaste argumenten en de vraag via stdin', async () => {
   assert.equal(args.soort, 'antwoord');
   if (args.soort !== 'antwoord') return;
   const gegevens = JSON.parse(args.tekst);
-  assert.deepEqual(gegevens.argv, ['argv', ...KLAUDE_ARGUMENTEN]);
+  assert.deepEqual(gegevens.argv, ['argv', ...CLAUDE_ARGUMENTEN]);
   assert.equal(gegevens.tekst, 'vraag');
 
   const map = await maakProgramma({
     id: 'nep-map',
     commando: process.execPath,
-    vasteArgumenten: [NEP, 'map', ...KLAUDE_ARGUMENTEN],
+    vasteArgumenten: [NEP, 'map', ...CLAUDE_ARGUMENTEN],
   }).vraag('vraag', {
     tijdslimietMs: 5000,
     map: basis,
@@ -152,7 +153,7 @@ test('een niet geïnstalleerd programma telt niet en valt terug naar gratis', as
   const p = maakProgramma({
     id: 'ontbreekt',
     commando: 'bestaat-niet-lola',
-    vasteArgumenten: [...KLAUDE_ARGUMENTEN],
+    vasteArgumenten: [...CLAUDE_ARGUMENTEN],
   });
   const uit = await claudeMetVallback(1, 'plan', 'vraag', 'systeem', {
     programma: p,
@@ -281,4 +282,35 @@ test('een pauze geldt en verloopt volgens de meegegeven klok', async () => {
     assert.equal(gepauzeerd.cooldownTot, einde.toISOString());
     assert.equal((await vraagOp(einde)).bron, 'claude', 'op het eindtijdstip is de pauze voorbij');
   }
+});
+
+test('de noodstop stopt een Claude-aanroep die al bezig is en laat geen andere AI inspringen', async () => {
+  saveManagerInstellingen({ enabled: true, dagMaximum: 10 });
+  const { setKillSwitch } = await import('../server/db.ts');
+  setKillSwitch(false);
+
+  let gratisGevraagd = 0;
+  const traag: Programma = {
+    id: 'traag-nep',
+    beschikbaar: async () => true,
+    vraag: (_tekst, o) =>
+      new Promise((klaar) => {
+        o.stop.addEventListener('abort', () => klaar({ soort: 'gestopt' }), { once: true });
+      }),
+  };
+
+  const belofte = claudeMetVallback(1, 'plan', 'vraag', 'systeem', {
+    programma: traag,
+    gratisVraag: async () => {
+      gratisGevraagd += 1;
+      return { tekst: 'gratis antwoord', model: 'gratis-model', familie: 'gratis' };
+    },
+  });
+  setTimeout(() => setKillSwitch(true), 50);
+  const uit = await belofte;
+  setKillSwitch(false);
+
+  assert.equal(uit.ok, false);
+  assert.match(uit.fout ?? '', /noodstop/);
+  assert.equal(gratisGevraagd, 0);
 });

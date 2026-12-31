@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import {
   appendAudit,
   createSession,
@@ -19,6 +18,7 @@ import {
   getRecentTasks,
   getSessions,
   getSettings,
+  getTaken,
   isKillSwitchActive,
   saveSettings,
   setKillSwitch,
@@ -29,10 +29,123 @@ import { startAchtergrondRondes } from './server/rondes.ts';
 import { handleChatTurn, meekijkenGegevens, runCitrepEvaluationRound, taakKoppeling } from './server/lola.ts';
 import { getAutostart, setAutostart } from './server/autostart.ts';
 import { appsKoppeling } from './server/apps.ts';
-import type { RouteType } from './src/types.ts';
+import type { LolaSettings, RouteType } from './src/types.ts';
 
-function verrijkSettings(settings: ReturnType<typeof getSettings>) {
-  return taakKoppeling.programmas().then((programmas) => ({ ...settings, programmas }));
+const isGetal = (w: unknown): w is number => typeof w === 'number' && Number.isFinite(w);
+
+/**
+ * Keurt de instellingen uit een verzoek voordat ze de database in gaan. Onbekende
+ * velden worden genegeerd; een veld met de verkeerde vorm geeft een duidelijke
+ * fout, zodat er nooit iets onbruikbaars bewaard wordt.
+ */
+function keurInstellingen(
+  body: unknown
+): { ok: true; waarde: Partial<LolaSettings> } | { ok: false; fout: string } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return { ok: false, fout: 'Stuur een object met instellingen.' };
+  }
+  const bron = body as Record<string, unknown>;
+  const uit: Record<string, unknown> = {};
+  const fout = (veld: string, eis: string) => ({ ok: false as const, fout: `Instelling "${veld}" ${eis}.` });
+
+  if ('theme' in bron) {
+    if (typeof bron.theme !== 'string' || !bron.theme.trim()) return fout('theme', 'moet een naam zijn');
+    uit.theme = bron.theme.trim();
+  }
+  for (const veld of ['reducedMotion', 'showMascot', 'wakeWordEnabled', 'ttsEnabled', 'citrepBackground'] as const) {
+    if (veld in bron) {
+      if (typeof bron[veld] !== 'boolean') return fout(veld, 'moet aan of uit zijn');
+      uit[veld] = bron[veld];
+    }
+  }
+  if ('voiceSpeed' in bron) {
+    if (!isGetal(bron.voiceSpeed) || bron.voiceSpeed < 0.5 || bron.voiceSpeed > 2) {
+      return fout('voiceSpeed', 'moet een getal tussen 0,5 en 2 zijn');
+    }
+    uit.voiceSpeed = bron.voiceSpeed;
+  }
+  if ('voiceId' in bron) {
+    if (bron.voiceId !== null && typeof bron.voiceId !== 'string') return fout('voiceId', 'moet een naam of leeg zijn');
+    uit.voiceId = bron.voiceId;
+  }
+  if ('pauseMs' in bron) {
+    if (!isGetal(bron.pauseMs) || bron.pauseMs < 0 || bron.pauseMs > 10_000) {
+      return fout('pauseMs', 'moet een getal tussen 0 en 10.000 zijn');
+    }
+    uit.pauseMs = Math.round(bron.pauseMs);
+  }
+  if ('language' in bron) {
+    if (typeof bron.language !== 'string' || !bron.language.trim()) return fout('language', 'moet een taalnaam zijn');
+    uit.language = bron.language.trim();
+  }
+  if ('activeProject' in bron) {
+    if (typeof bron.activeProject !== 'string' || !bron.activeProject.trim()) {
+      return fout('activeProject', 'moet een projectnaam zijn');
+    }
+    uit.activeProject = bron.activeProject.trim();
+  }
+  if ('projects' in bron) {
+    const lijst = bron.projects;
+    if (!Array.isArray(lijst) || lijst.length > 50 || lijst.some((p) => typeof p !== 'string' || !p.trim())) {
+      return fout('projects', 'moet een lijst met projectnamen zijn');
+    }
+    uit.projects = lijst.map((p) => String(p).trim());
+  }
+  if ('skills' in bron) {
+    const lijst = bron.skills;
+    const goed =
+      Array.isArray(lijst) &&
+      lijst.length <= 50 &&
+      lijst.every(
+        (s) =>
+          typeof s === 'object' &&
+          s !== null &&
+          typeof (s as Record<string, unknown>).id === 'string' &&
+          typeof (s as Record<string, unknown>).name === 'string' &&
+          typeof (s as Record<string, unknown>).description === 'string' &&
+          typeof (s as Record<string, unknown>).enabled === 'boolean'
+      );
+    if (!goed) return fout('skills', 'moet een lijst met skills zijn');
+    uit.skills = lijst;
+  }
+  if ('managerInstelling' in bron) {
+    const m = bron.managerInstelling;
+    if (typeof m !== 'object' || m === null) return fout('managerInstelling', 'moet een object zijn');
+    const { enabled, dagMaximum } = m as Record<string, unknown>;
+    if ('enabled' in (m as object) && typeof enabled !== 'boolean') {
+      return fout('managerInstelling.enabled', 'moet aan of uit zijn');
+    }
+    if ('dagMaximum' in (m as object) && (!isGetal(dagMaximum) || dagMaximum < 1)) {
+      return fout('managerInstelling.dagMaximum', 'moet een getal van 1 of hoger zijn');
+    }
+    uit.managerInstelling = { enabled, dagMaximum };
+  }
+
+  if ('werkmap' in bron) {
+    if (bron.werkmap !== null && typeof bron.werkmap !== 'string') return fout('werkmap', 'moet een map of leeg zijn');
+    uit.werkmap = bron.werkmap;
+  }
+  if ('programmas' in bron) {
+    const lijst = bron.programmas;
+    const goed =
+      Array.isArray(lijst) &&
+      lijst.length <= 20 &&
+      lijst.every((p) => typeof p === 'object' && p !== null && typeof (p as Record<string, unknown>).id === 'string');
+    if (!goed) return fout('programmas', 'moet een lijst met programma\'s zijn');
+    uit.programmas = lijst;
+  }
+
+  return { ok: true, waarde: uit as Partial<LolaSettings> };
+}
+
+async function verrijkSettings(settings: ReturnType<typeof getSettings>) {
+  // Kiezen welke programma's gevonden zijn mag nooit /api/status laten omvallen:
+  // de status bepaalt of Hey Lola bruikbaar is, ook als een programma zoek is.
+  try {
+    return { ...settings, programmas: await taakKoppeling.programmas() };
+  } catch {
+    return settings;
+  }
 }
 
 async function startServer() {
@@ -44,6 +157,9 @@ async function startServer() {
   const inAiStudio = process.env.DISABLE_HMR === 'true';
   const HOST = process.env.HOST || (inAiStudio ? '0.0.0.0' : '127.0.0.1');
   const localOnly = HOST === '127.0.0.1' || HOST === 'localhost';
+
+  // In AI Studio staat de controle op de herkomst uit, dus daar ook geen apps.
+  if (!localOnly || inAiStudio) appsKoppeling.vergrendel();
 
   // Een andere website in je browser mag Lola niet bedienen.
   app.use('/api', (req, res, next) => {
@@ -191,7 +307,7 @@ async function startServer() {
   app.post('/api/taken', async (req, res) => {
     try {
       if (isKillSwitchActive()) {
-        return res.status(500).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
+        return res.status(409).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.' });
       }
       const opdracht = typeof req.body?.opdracht === 'string' ? req.body.opdracht.trim() : '';
       const uitvoerder = typeof req.body?.uitvoerder === 'string' ? req.body.uitvoerder : undefined;
@@ -208,7 +324,8 @@ async function startServer() {
       const taak = await taakKoppeling.stopTaak(req.params.id);
       res.json({ ok: true, taak });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Taak kon niet worden gestopt.' });
+      const bericht = err instanceof Error ? err.message : 'Taak kon niet worden gestopt.';
+      res.status(bericht === 'Taak niet gevonden.' ? 404 : 409).json({ error: bericht });
     }
   });
 
@@ -237,6 +354,10 @@ async function startServer() {
   };
 
   app.post('/api/citrep/run-round', async (_req, res) => {
+    // Twee klikken mogen geen twee rondes starten: de tweede krijgt nee.
+    if (lopendeRondes > 0) {
+      return res.status(409).json({ error: 'Er loopt al een ronde. Wacht tot die klaar is.' });
+    }
     try {
       const round = await voerRondeUit('handmatig');
       res.json({ ok: true, round, citrep: getCitrepData() });
@@ -252,7 +373,12 @@ async function startServer() {
 
   app.post('/api/approvals/:id/decide', async (req, res) => {
     const id = Number(req.params.id);
-    const decision = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+    const gekozen = req.body?.decision;
+    if (gekozen !== 'approved' && gekozen !== 'rejected') {
+      return res.status(400).json({ error: 'Kies "approved" of "rejected".' });
+    }
+    const decision: 'approved' | 'rejected' = gekozen;
+
     let taakBesluit: Awaited<ReturnType<typeof taakKoppeling.goedkeur>>;
     try {
       taakBesluit = await taakKoppeling.goedkeur(id, decision);
@@ -270,6 +396,10 @@ async function startServer() {
         taak: taakBesluit.taak,
         bericht: taakBesluit.bericht,
       });
+    }
+    const appRij = db.prepare('SELECT tool_name FROM approvals WHERE id = ?').get(id) as { tool_name: string } | undefined;
+    if (decision === 'approved' && appRij?.tool_name.startsWith('app-') && isKillSwitchActive()) {
+      return res.status(409).json({ error: 'NOODSTOP is actief. Schakel Hey Lola eerst opnieuw in.', approvals: getApprovals() });
     }
     const appBesluit = appsKoppeling.goedkeur(id, decision);
     if (appBesluit.behandeld) {
@@ -299,22 +429,28 @@ async function startServer() {
         | { steps_json: string }
         | undefined;
       if (taskRow) {
-        const steps = JSON.parse(taskRow.steps_json) as Array<Record<string, unknown>>;
-        const updatedSteps = steps.map((s) =>
-          s.status === 'approval'
-            ? {
-                ...s,
-                status: decision === 'approved' ? 'done' : 'error',
-                label: decision === 'approved' ? 'Goedgekeurd door jou' : 'Geweigerd door jou',
-              }
-            : s
-        );
-        db.prepare('UPDATE tasks SET status = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(
-          decision === 'approved' ? 'done' : 'error',
-          JSON.stringify(updatedSteps),
-          ts,
-          appr.task_id
-        );
+        // Beschadigde stappen mogen de beslissing niet laten crashen: de goedkeuring
+        // is dan wel geteld, maar er valt geen stap meer bij te werken.
+        try {
+          const steps = JSON.parse(taskRow.steps_json) as Array<Record<string, unknown>>;
+          const updatedSteps = steps.map((s) =>
+            s.status === 'approval'
+              ? {
+                  ...s,
+                  status: decision === 'approved' ? 'done' : 'error',
+                  label: decision === 'approved' ? 'Goedgekeurd door jou' : 'Geweigerd door jou',
+                }
+              : s
+          );
+          db.prepare('UPDATE tasks SET status = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(
+            decision === 'approved' ? 'done' : 'error',
+            JSON.stringify(updatedSteps),
+            ts,
+            appr.task_id
+          );
+        } catch {
+          console.warn(`Taak ${appr.task_id}: de stappen waren niet leesbaar; alleen de beslissing is bewaard.`);
+        }
       }
     }
 
@@ -389,19 +525,37 @@ async function startServer() {
 
   app.patch('/api/providers/:id', (req, res) => {
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Ongeldig AI-id.' });
+    }
+    const bestaat = db.prepare('SELECT id FROM usage WHERE id = ?').get(id);
+    if (!bestaat) {
+      return res.status(404).json({ error: 'Deze AI staat niet in de pool.' });
+    }
+
+    let gewijzigd = false;
     if (typeof req.body?.enabled === 'boolean') {
       db.prepare('UPDATE usage SET enabled = ?, updated_at = ? WHERE id = ?').run(
         req.body.enabled ? 1 : 0,
         new Date().toISOString(),
         id
       );
+      gewijzigd = true;
     }
-    if (typeof req.body?.daily_limit === 'number' && req.body.daily_limit >= 10) {
+    if (req.body?.daily_limit !== undefined) {
+      const limiet = req.body.daily_limit;
+      if (typeof limiet !== 'number' || !Number.isFinite(limiet) || limiet < 10) {
+        return res.status(400).json({ error: 'De daglimiet moet een getal van 10 of hoger zijn.' });
+      }
       db.prepare('UPDATE usage SET daily_limit = ?, updated_at = ? WHERE id = ?').run(
-        Math.round(req.body.daily_limit),
+        Math.round(limiet),
         new Date().toISOString(),
         id
       );
+      gewijzigd = true;
+    }
+    if (!gewijzigd) {
+      return res.status(400).json({ error: 'Geen wijziging opgegeven. Stuur "enabled" of "daily_limit".' });
     }
     res.json({ providers: getProviders() });
   });
@@ -415,8 +569,10 @@ async function startServer() {
   });
 
   app.put('/api/settings', async (req, res) => {
+    const gekeurd = keurInstellingen(req.body);
+    if (!gekeurd.ok) return res.status(400).json({ error: gekeurd.fout });
     try {
-      const updated = await verrijkSettings(saveSettings(req.body || {}));
+      const updated = await verrijkSettings(saveSettings(gekeurd.waarde));
       taakKoppeling.start();
       res.json({ settings: updated });
     } catch (err) {
@@ -445,6 +601,8 @@ async function startServer() {
 
   // ── Vite dev middleware vs production dist ──
   if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--productie')) {
+    // Alleen tijdens ontwikkelen: de productieversie heeft Vite niet nodig (en een installer dus ook niet).
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

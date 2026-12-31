@@ -1,7 +1,10 @@
 node_modules
 dist
+build/
+installer-out/
 .env
 data/
 *.wav
 .venv/
 __pycache__/
+.ploeg/baas/prive-woorden.txt

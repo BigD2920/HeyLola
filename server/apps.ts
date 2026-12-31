@@ -98,9 +98,26 @@ export function isToegestaanProgrammaPad(adres: string): boolean {
   return (TOEGESTANE_EXTENSIES as readonly string[]).includes(ext);
 }
 
+/** Alleen een volledig pad op deze computer: geen relatief pad en geen netwerkmap. */
+export function isLokaalVolledigPad(adres: string): boolean {
+  const waarde = String(adres ?? '').trim();
+  if (/^[\\/]{2}/.test(waarde)) return false;
+  if (/^[A-Za-z]:[\\/]/.test(waarde)) return true;
+  // Op Windows is /map afhankelijk van de huidige schijf, dus daar is een schijfletter verplicht.
+  return process.platform !== 'win32' && path.posix.isAbsolute(waarde);
+}
+
+/** cmd.exe leest een .cmd-pad en de argumenten als opdrachttekst: deze tekens zijn daar gevaarlijk. */
+const CMD_GEVAARLIJK = /[&|<>^%!"()\r\n]/;
+
+export function isVeiligVoorCmd(adres: string, argumenten: string[]): boolean {
+  if (path.extname(String(adres).trim()).toLowerCase() !== '.cmd') return true;
+  return ![adres, ...argumenten].some((deel) => CMD_GEVAARLIJK.test(deel));
+}
+
 export function geldigAdres(soort: AppSoort, adres: string): boolean {
   if (soort === 'pagina') return isGeldigePaginaAdres(adres);
-  if (soort === 'programma') return isToegestaanProgrammaPad(adres);
+  if (soort === 'programma') return isToegestaanProgrammaPad(adres) && isLokaalVolledigPad(adres);
   return false;
 }
 
@@ -142,7 +159,7 @@ function schoonInvoer(invoer: Partial<AppInvoer> | undefined | null):
       bericht:
         soort === 'pagina'
           ? 'Een pagina moet met https:// of http://localhost beginnen.'
-          : 'Een programma moet eindigen op .exe, .cmd, .lnk of .html.',
+          : 'Geef het volledige pad op deze computer, eindigend op .exe, .cmd, .lnk of .html.',
     };
   }
   const uitleg = typeof invoer.uitleg === 'string' ? invoer.uitleg.trim().slice(0, 300) : '';
@@ -153,6 +170,9 @@ function schoonInvoer(invoer: Partial<AppInvoer> | undefined | null):
         .slice(0, MAX_ARGUMENTEN)
         .map((a) => a.slice(0, 500))
     : [];
+  if (soort === 'programma' && !isVeiligVoorCmd(adres, argumenten)) {
+    return { ok: false, bericht: 'Bij een .cmd-bestand mogen het pad en de argumenten geen & | < > ^ % ! " ( ) bevatten.' };
+  }
   return { ok: true, data: { naam, uitleg, versie, soort, adres, argumenten } };
 }
 
@@ -162,6 +182,10 @@ function appInhoud(data: SchoneApp): string {
     `Soort: ${data.soort}`,
     `${data.soort === 'pagina' ? 'Adres' : 'Pad'}: ${data.adres}`,
   ];
+  if (data.argumenten.length) regels.push(`Argumenten: ${JSON.stringify(data.argumenten)}`);
+  if (data.adres.toLowerCase().endsWith('.lnk')) {
+    regels.push('Let op: dit is een snelkoppeling. Hey Lola ziet niet waar ze naartoe wijst.');
+  }
   if (data.versie) regels.push(`Versie: ${data.versie}`);
   if (data.uitleg) regels.push(`Uitleg: ${data.uitleg}`);
   return regels.join('\n');
@@ -188,6 +212,13 @@ export class AppsKoppeling {
   private readonly lopend = new Map<string, ChildProcess>();
   private readonly geopend = new Map<string, number>();
   private readonly startBezig = new Set<string>();
+
+  private vergrendeld = false;
+
+  /** Is de server ook van buitenaf bereikbaar, dan mag niemand programma's toevoegen of starten. */
+  vergrendel(): void {
+    this.vergrendeld = true;
+  }
 
   constructor(opties: AppsOpties = {}) {
     this.db = opties.db ?? standaardDb;
@@ -263,6 +294,7 @@ export class AppsKoppeling {
       return { ok: false, reden: 'onbekend', bericht: 'Deze app ken ik niet.' };
     }
     const app = this.naarWeergave(rij);
+    if (this.vergrendeld) return { ok: false, reden: 'niet-toegestaan', bericht: 'Apps werken alleen als Hey Lola uitsluitend op deze computer bereikbaar is.' };
 
     // Atomaire grendel: de eerste aanvraag bezet de id voordat er iets anders gebeurt.
     // Een tweede klik (ook twee verzoeken vlak na elkaar) ziet de grendel en start niets.
@@ -294,6 +326,10 @@ export class AppsKoppeling {
               ? 'Dit adres mag niet: een pagina moet met https:// of http://localhost beginnen.'
               : 'Dit pad mag niet: een programma moet eindigen op .exe, .cmd, .lnk of .html.',
         };
+      }
+
+      if (app.soort === 'programma' && !isVeiligVoorCmd(app.adres, app.argumenten)) {
+        return { ok: false, reden: 'niet-toegestaan', bericht: 'Deze .cmd-opdracht bevat tekens die niet veilig zijn.' };
       }
 
       let ext = '';
@@ -381,7 +417,10 @@ export class AppsKoppeling {
       if (this.lopend.get(id) === kind) this.lopend.delete(id);
     };
     kind.once('exit', weg);
-    kind.once('error', weg);
+    kind.once('error', () => {
+      weg();
+      this.log('app_start_mislukt', 'regels', 'FOUT', 'Een gestart programma gaf meteen een fout.');
+    });
     if (typeof kind.unref === 'function') kind.unref();
   }
 
@@ -429,6 +468,7 @@ export class AppsKoppeling {
 
   /** Een app toevoegen vraagt altijd eerst een ja. */
   vraagToevoegen(invoer: Partial<AppInvoer>): AppAanvraagBesluit {
+    if (this.vergrendeld) return { soort: 'nooit', bericht: 'Apps werken alleen als Hey Lola uitsluitend op deze computer bereikbaar is.' };
     const schoon = schoonInvoer(invoer);
     if (!schoon.ok) return { soort: 'ongeldig', bericht: schoon.bericht };
     const data = schoon.data;
@@ -463,6 +503,7 @@ export class AppsKoppeling {
 
   /** Een bestaande app wijzigen vraagt ook eerst een ja. */
   vraagWijziging(id: string, invoer: Partial<AppInvoer>): AppAanvraagBesluit {
+    if (this.vergrendeld) return { soort: 'nooit', bericht: 'Apps werken alleen als Hey Lola uitsluitend op deze computer bereikbaar is.' };
     const rij = this.vindRij(id);
     if (!rij) return { soort: 'onbekend', bericht: 'Deze app ken ik niet.' };
     const bestaand = this.naarWeergave(rij);
@@ -515,8 +556,8 @@ export class AppsKoppeling {
 
   /** Verwerkt een klik op Goed of Nee voor een app-aanvraag. */
   goedkeur(approvalId: number, decision: 'approved' | 'rejected'): AppGoedkeurResultaat {
-    const rij = this.db.prepare('SELECT id, payload_json FROM approvals WHERE id = ?').get(approvalId) as
-      | { id: number; payload_json: string }
+    const rij = this.db.prepare('SELECT id, payload_json, status FROM approvals WHERE id = ?').get(approvalId) as
+      | { id: number; payload_json: string; status: string }
       | undefined;
     if (!rij) return { behandeld: false, ok: false };
     let info: { verzoekId?: string; actie?: Actie; app?: Partial<AppInvoer>; wijzigId?: string };
@@ -530,8 +571,16 @@ export class AppsKoppeling {
       return { behandeld: false, ok: false };
     }
 
+    // Een beslissing is definitief: na Nee (of Goed) verandert een nieuwe klik niets meer.
+    if (rij.status !== 'pending') {
+      return { behandeld: true, ok: false, reden: 'Over deze aanvraag is al beslist.' };
+    }
+
     const nu = this.nu();
     const iso = nu.toISOString();
+    if (decision === 'approved' && this.vergrendeld) {
+      return { behandeld: true, ok: false, reden: 'Apps werken alleen als Hey Lola uitsluitend op deze computer bereikbaar is.' };
+    }
     if (decision === 'rejected') {
       this.db.prepare("UPDATE approvals SET status = 'rejected', decided_at = ? WHERE id = ?").run(iso, approvalId);
       this.log('app_geweigerd', 'gebruiker', 'GEWEIGERD', `App niet uitgevoerd (#${approvalId})`);

@@ -21,7 +21,17 @@ const vast = [
   { id: "kilo-open", agent: "kilocode", model: "kilo/openrouter/free", familie: "openrouter" },
   { id: "deepseek", agent: "opencode", model: "opencode/deepseek-v4.1-flash-free", familie: "deepseek" },
 ];
-const PRIVE = new RegExp(readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim(), "i");
+// De lijst met privéwoorden staat bewust niet in de repo. Ontbreekt ze, dan mag
+// dat het script niet tegenhouden; "$^" matcht niets, dus de controle slaapt.
+const leesPrive = () => {
+  try {
+    const t = readFileSync(`${hier}\\prive-woorden.txt`, "utf8").trim();
+    if (t) return t;
+  } catch {}
+  console.warn("Geen prive-woorden.txt gevonden: de privéwoord-controle staat uit.");
+  return "$^";
+};
+const PRIVE = new RegExp(leesPrive(), "i");
 const js = (f, x) => { try { return JSON.parse(readFileSync(`${hier}\\${f}`, "utf8")); } catch { return x; } };
 const vandaag = () => new Date().toISOString().slice(0, 10);
 // Gemini heeft een eigen limiet (pot) en doet alleen mee als BigD zelf de sleutel op de pc zette. Alleen modellen die Google gratis aanbiedt.

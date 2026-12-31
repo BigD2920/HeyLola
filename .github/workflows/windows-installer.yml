@@ -1,0 +1,85 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'server.ts'
+      - 'server/**'
+      - 'src/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/launcher.cjs'
+      - 'installer/**'
+      - '.github/workflows/windows-installer.yml'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Server bundelen
+        run: npx esbuild server.ts --bundle --platform=node --format=cjs --target=node22 --external:vite --outfile=build/server.cjs
+      - name: Installatiebestanden klaarzetten
+        shell: pwsh
+        run: |
+          $stage = "build\installer-staging"
+          New-Item -ItemType Directory -Force -Path "$stage\app" | Out-Null
+          $nodePad = (Get-Command node).Source
+          Copy-Item -Force $nodePad "$stage\node.exe"
+          Copy-Item -Force build\server.cjs "$stage\app\server.cjs"
+          Copy-Item -Force .env.example "$stage\app\.env.example"
+          Copy-Item -Force scripts\launcher.cjs "$stage\app\launcher.cjs"
+          Copy-Item -Force installer\start-lola.cmd "$stage\app\start-lola.cmd"
+          Copy-Item -Recurse -Force dist "$stage\app\dist"
+      - name: NSIS installeren
+        run: choco install nsis -y --no-progress
+      - name: Installer bouwen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer-out | Out-Null
+          $kandidaten = @(
+            "C:\Program Files (x86)\NSIS\makensis.exe",
+            "C:\Program Files\NSIS\makensis.exe"
+          )
+          $maak = $kandidaten | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $maak) { $maak = (Get-Command makensis).Source }
+          & $maak installer\hey-lola.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis gaf foutcode $LASTEXITCODE" }
+          Get-ChildItem installer-out
+      - name: Installer stil installeren en Hey Lola starten
+        shell: pwsh
+        env:
+          LOLA_GEEN_BROWSER: '1'
+        run: |
+          Start-Process installer-out\HeyLola-Setup-0.1.0.exe -ArgumentList '/S' -Wait
+          $map = Join-Path $env:LOCALAPPDATA 'Programs\HeyLola'
+          if (-not (Test-Path "$map\app\server.cjs")) { throw "Installatie ontbreekt in $map" }
+          $p = Start-Process "$map\node.exe" -ArgumentList "`"$map\app\launcher.cjs`"" -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep 2
+            try {
+              $s = Invoke-RestMethod http://127.0.0.1:3000/api/status -TimeoutSec 2
+              if ($null -ne $s.killSwitch) { $ok = $true; break }
+            } catch {}
+          }
+          taskkill /T /F /PID $p.Id | Out-Null
+          if (-not $ok) { throw 'Hey Lola startte niet vanuit de installer' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HeyLola-Setup
+          path: installer-out/HeyLola-Setup-*.exe
+          if-no-files-found: error
