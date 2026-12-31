@@ -37,9 +37,9 @@ export const LOLA_THEMES: LolaTheme[] = [
     flowStyle: 'standard',
     vars: {
       bg: '#0B1220',
-      surface: '#16213A',
-      surfaceAlt: '#1D2B4B',
-      border: 'rgba(148, 163, 184, 0.18)',
+      surface: '#111A2B',
+      surfaceAlt: '#16213A',
+      border: '#22304D',
       text: '#F1F5F9',
       textMuted: '#94A3B8',
       accent: '#2DD4BF',
