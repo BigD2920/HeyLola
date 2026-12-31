@@ -19,6 +19,10 @@ Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm ru
 
 Zet `HOST=0.0.0.0` in `.env` en start Hey Lola opnieuw. Ga op de pc naar Instellingen → 9. Algemeen → Gsm → **Koppel gsm**. Open op de gsm het adres dat er staat (eindigt op `/gsm`) en vul de code in. De gsm krijgt een eigen sleutel; je trekt hem in via de knop **Intrekken**. Zonder koppeling weigert de server elk verzoek van de gsm, ook de noodstop. Dit werkt alleen op je eigen wifi; zet Lola nooit open naar internet. De microfoon van de gsm werkt in een browser alleen via https; dat is nog niet gebouwd.
 
+## Kleine Lola op het bureaublad
+
+Klik in de kop van het scherm op het hondje. Er opent een klein venster dat boven andere vensters blijft staan. Het werkt in Chrome en Edge (daar kan de browser een klein venster openen); in een andere browser zegt Lola eerlijk dat het daar niet kan. Het venster toont de echte stand: noodstop, taken die op jouw ja wachten, waar Lola aan werkt en de wachtrij. Het keurt niets goed en opent bij een herstart niet vanzelf.
+
 ## Installer (Windows)
 
 De workflow **Windows installer** (`.github/workflows/windows-installer.yml`) bouwt `HeyLola-Setup-0.1.0.exe`. Dat is een per-gebruiker installer zonder beheerdersrechten. Hij installeert in `%LOCALAPPDATA%\Programs\HeyLola` en maakt snelkoppelingen op het bureaublad en in het startmenu. Je eigen `.env` en gegevens komen in `%APPDATA%\HeyLola`. De installer bevat Node zelf, dus je hebt geen Node op de pc nodig. Downloaden: GitHub → Actions → Windows installer → artifact `HeyLola-Setup`. Bouwen kan alleen op Windows (GitHub Actions); de installer is nog niet op een gewone Windows-pc getest.
@@ -42,6 +46,7 @@ De workflow **Windows installer** (`.github/workflows/windows-installer.yml`) bo
 | Windows-installer | Gebouwd door de workflow Windows installer; installeert per gebruiker zonder beheerdersrechten. Getest op een Windows-machine van GitHub, nog niet op een gewone pc |
 | Apps (tabblad Apps) | Gebouwd en getest: lijst uit de tabel apps met StudyBuddy bovenaan, starten alleen op id zonder shell (.exe, .cmd, .lnk, .html of https:// en http://localhost), toevoegen of wijzigen vraagt eerst een klik. "Open StudyBuddy" of "Start StudyBuddy" in het gesprek; bij twee gelijke namen vraagt Lola welke. |
 | Gsm | Gebouwd en getest: koppelen met een eenmalige code van 6 cijfers (5 minuten geldig), een eigen sleutel per gsm, intrekken op de pc en na 5 foute codes een kwartier pauze. Zonder koppeling antwoordt de server op de gsm niets, ook niet op de noodstop. Alleen op je eigen wifi, met `HOST=0.0.0.0`. Praten via de microfoon van de gsm vraagt https; dat is nog niet gebouwd. Niet op een echte gsm getest |
+| Kleine Lola op het bureaublad | Gebouwd en getest op de logica: knop met het hondje in de kop opent een klein venster dat boven andere vensters blijft (Chrome en Edge, via het kleine venster van de browser zelf; geen extra programma). Het toont alleen wat echt gebeurd is: noodstop, taken die op jouw ja wachten, waar Lola aan werkt en de wachtrij, uit dezelfde gegevens als Meekijken. Het keurt niets goed. Niet in een echte browser bekeken |
 | Skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
