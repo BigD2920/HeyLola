@@ -29,6 +29,7 @@ import { maakProgramma, vindUitvoerbaar, type Programma } from './programma.ts';
 import { Uitdelen, draaiTestenInMap, type GitBewerkingen, type Uitkomst as UitdeelUitkomst } from './uitdelen.ts';
 import { Toestemmingen, mag, type Actie } from './toestemming.ts';
 import { appsKoppeling, herkenAppOpen } from './apps.ts';
+import { actieveSkillInstructies } from './skills.ts';
 import type { TestResultaat } from './nakijken.ts';
 
 function nowIso(): string {
@@ -882,6 +883,10 @@ export async function handleChatTurn(
   });
 
   const memoryCtx = getMemoryContext();
+  let skillCtx = '';
+  try {
+    skillCtx = actieveSkillInstructies().tekst;
+  } catch { /* skill-leesfout mag het gesprek nooit blokkeren */ }
   const riskyCheck = checkPolicyRisk(cleanPrompt);
 
   const stopBijNoodstop = () => {
@@ -903,7 +908,7 @@ export async function handleChatTurn(
       input: withHistory(cleanPrompt),
       system: `Je bent Lola, een warme, heldere en betrouwbare persoonlijke spraakassistent in het Nederlands (Vlaams/Nederlands natuurlijk).
 ${memoryCtx}
-Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinken bij voorlezen, maar geef volledige waarde zonder vakjargon. Weet je iets niet zeker, zeg dat dan.`,
+${skillCtx ? `${skillCtx}\n` : ''}Houd antwoorden standaard beknopt (3 tot 4 korte zinnen) zodat ze prettig klinken bij voorlezen, maar geef volledige waarde zonder vakjargon. Weet je iets niet zeker, zeg dat dan.`,
     });
     const dur = Date.now() - t0;
     fullAnswer = res.text;

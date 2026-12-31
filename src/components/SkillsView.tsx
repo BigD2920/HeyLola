@@ -62,7 +62,9 @@ export const SkillsView: React.FC = () => {
         <p>
           Skills staan in <code>data/skills/&lt;naam&gt;/SKILL.md</code>. Hier zet je ze aan of uit.
         </p>
-        <p>Skills uitvoeren is nog niet gebouwd.</p>
+        <p>
+          Aangezette skills worden meegenomen in het gesprek met Lola. Skills met mail of betalen vragen altijd eerst een ja.
+        </p>
       </div>
       {fout && (
         <p className="p-4 text-sm" style={{ color: 'var(--lola-danger, #f87171)' }}>

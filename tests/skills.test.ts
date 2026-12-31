@@ -116,3 +116,35 @@ test('onbekende of ongeldige skillnaam geeft een fout', () => {
     fs.rmSync(map, { recursive: true, force: true });
   }
 });
+
+test('actieveSkillInstructies bundelt alleen aangezette skills met veiligheidsregel en lengtegrens', async () => {
+  const { actieveSkillInstructies, SKILL_INSTRUCTIE_MAX_TEKENS } = await import('../server/skills.ts');
+  const map = maakMap();
+  const db = new DatabaseSync(':memory:');
+  try {
+    schrijfSkill(map, 'samenvatten', GOED);
+    schrijfSkill(map, 'mailen', '---\nname: Mail opstellen\nrechten: mail\n---\nSchrijf beleefd en kort.');
+    const opties = { map, db, log: null };
+
+    // Niets aan -> leeg
+    assert.deepEqual(actieveSkillInstructies(opties), { tekst: '', namen: [], vraagtJa: false });
+
+    // Alleen samenvatten aan -> body zit erin, geen vraagtJa
+    zetSkillAan('samenvatten', true, opties);
+    const een = actieveSkillInstructies(opties);
+    assert.deepEqual(een.namen, ['Kort samenvatten']);
+    assert.equal(een.vraagtJa, false);
+    assert.ok(een.tekst.includes('Stap 1: lees de tekst.'));
+    assert.equal(een.tekst.includes('Mail opstellen'), false);
+
+    // Mail-skill ook aan -> vraagtJa wordt true en veiligheidsregel verschijnt
+    zetSkillAan('mailen', true, opties);
+    const twee = actieveSkillInstructies(opties);
+    assert.equal(twee.vraagtJa, true);
+    assert.ok(twee.tekst.includes('Veiligheidsregel: voor mail of betalen'));
+    assert.ok(twee.tekst.length <= SKILL_INSTRUCTIE_MAX_TEKENS + 300);
+  } finally {
+    db.close();
+    fs.rmSync(map, { recursive: true, force: true });
+  }
+});
