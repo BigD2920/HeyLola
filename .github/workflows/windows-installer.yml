@@ -11,6 +11,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/launcher.cjs'
+      - 'scripts/venster.cjs'
       - 'installer/**'
       - '.github/workflows/windows-installer.yml'
   push:
@@ -42,6 +43,7 @@ jobs:
           Copy-Item -Force build\server.cjs "$stage\app\server.cjs"
           Copy-Item -Force .env.example "$stage\app\.env.example"
           Copy-Item -Force scripts\launcher.cjs "$stage\app\launcher.cjs"
+          Copy-Item -Force scripts\venster.cjs "$stage\app\venster.cjs"
           Copy-Item -Force installer\start-lola.cmd "$stage\app\start-lola.cmd"
           Copy-Item -Recurse -Force dist "$stage\app\dist"
       - name: NSIS installeren

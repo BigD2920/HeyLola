@@ -2,7 +2,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { kiesBrowser, wachtEnOpen } = require('./venster.cjs');
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 13)) {
@@ -16,12 +20,13 @@ process.chdir(root);
 if (!fs.existsSync('.env')) fs.copyFileSync('.env.example', '.env');
 process.loadEnvFile('.env');
 
-const url = `http://localhost:${Number(process.env.PORT) || 3000}`;
-const windows = process.platform === 'win32';
+const port = Number(process.env.PORT) || 3000;
+const url = `http://localhost:${port}`;
+const controleUrl = `http://127.0.0.1:${port}`;
 
 async function isLola() {
   try {
-    const res = await fetch(`${url}/api/status`, { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`${controleUrl}/api/status`, { signal: AbortSignal.timeout(6000) });
     return res.ok && 'killSwitch' in (await res.json());
   } catch {
     return false;
@@ -31,8 +36,8 @@ async function isLola() {
 function openBrowser() {
   console.log(`Hey Lola staat klaar op ${url}`);
   if (process.env.LOLA_GEEN_BROWSER) return;
-  const [cmd, args] = windows ? ['cmd', ['/c', 'start', '', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
-  spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  const keuze = kiesBrowser({ platform: process.platform, url, env: process.env, bestaan: (pad) => fs.existsSync(pad) });
+  spawn(keuze.commando, keuze.argumenten, { stdio: 'ignore', detached: true, shell: false }).on('error', () => {}).unref();
 }
 
 function npm(...args) {
@@ -51,6 +56,7 @@ function newest(p) {
 }
 
 if (await isLola()) {
+  await wachtEnOpen({ controleer: isLola, timeoutMs: 10000 });
   openBrowser();
   process.exit(0);
 }
@@ -74,11 +80,7 @@ const server = spawn(process.execPath, [path.join('node_modules', 'tsx', 'dist',
 server.on('exit', (code) => process.exit(code ?? 1));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill());
 
-for (let i = 0; i < 60; i += 1) {
-  if (await isLola()) {
-    openBrowser();
-    console.log('Laat dit venster open. Sluit het om Hey Lola te stoppen.');
-    break;
-  }
-  await new Promise((ok) => setTimeout(ok, 500));
+if ((await wachtEnOpen({ controleer: isLola })).ok) {
+  openBrowser();
+  console.log('Laat dit venster open. Sluit het om Hey Lola te stoppen.');
 }
