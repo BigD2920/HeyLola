@@ -1,5 +1,5 @@
 {
- "tijd": 1798689426326,
+ "tijd": 1798690023775,
  "pct": 100,
  "klaar": 17,
  "totaal": 21,
@@ -118,10 +118,10 @@
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
-   "zin": "wordt nagekeken",
+   "zin": "wacht op een vrije AI",
    "p": 85,
-   "fase": 3,
-   "wie": "kilo-open"
+   "fase": 0,
+   "wie": ""
   },
   {
    "naam": "18: snel standaardmodel (#613)",
@@ -139,10 +139,10 @@
   },
   {
    "naam": "20: starten als eigen venster (#614)",
-   "zin": "wordt gebouwd",
+   "zin": "wacht op een vrije AI",
    "p": 25,
-   "fase": 1,
-   "wie": "gemini"
+   "fase": 0,
+   "wie": ""
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
