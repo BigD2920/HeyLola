@@ -1,5 +1,5 @@
 {
- "tijd": 1798688825564,
+ "tijd": 1798689426326,
  "pct": 100,
  "klaar": 17,
  "totaal": 21,
@@ -118,17 +118,17 @@
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
-   "zin": "wordt gebouwd",
+   "zin": "wordt nagekeken",
    "p": 85,
-   "fase": 1,
-   "wie": "particle"
+   "fase": 3,
+   "wie": "kilo-open"
   },
   {
    "naam": "18: snel standaardmodel (#613)",
-   "zin": "terug voor verbetering, ronde 1",
+   "zin": "wacht op een vrije AI",
    "p": 85,
-   "fase": 1,
-   "wie": "particle"
+   "fase": 0,
+   "wie": ""
   },
   {
    "naam": "19: eigen icoon en app-manifest (#614)",
