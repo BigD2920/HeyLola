@@ -629,7 +629,9 @@ export class TaakKoppeling {
     if (!this.auto || this.gestopt || this.timer || isKillSwitchActive()) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.draaiEenRonde().finally(() => {
+      void this.draaiEenRonde().catch((err) => {
+        this.log('taak_uitdelen_fout', 'systeem', 'FOUT', `Uitdelen mislukt: ${err instanceof Error ? err.message : String(err)}`);
+      }).finally(() => {
         if (!this.gestopt && !isKillSwitchActive() && this.taken.lijst({ stand: 'klaargezet' }).length > 0) {
           this.kick();
         }
