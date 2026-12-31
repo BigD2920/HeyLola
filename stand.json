@@ -1,5 +1,5 @@
 {
- "tijd": 1798687028177,
+ "tijd": 1798687624045,
  "pct": 100,
  "klaar": 15,
  "totaal": 17,
@@ -107,7 +107,7 @@
    "zin": "wordt nagekeken",
    "p": 85,
    "fase": 3,
-   "wie": "nemotron-vl"
+   "wie": "wacht op vrije nakijker"
   },
   {
    "naam": "16: sneller en toegankelijker scherm (#597)",
@@ -118,10 +118,10 @@
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
-   "zin": "wordt gebouwd",
-   "p": 35,
-   "fase": 1,
-   "wie": "gemini-licht"
+   "zin": "wordt nagekeken",
+   "p": 85,
+   "fase": 3,
+   "wie": "nemotron-vl"
   }
  ]
 }
