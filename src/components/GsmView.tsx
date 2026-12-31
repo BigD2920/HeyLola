@@ -30,6 +30,19 @@ export const GsmView: React.FC = () => {
 
   useEffect(() => {
     laad();
+    // Ververs de lijst stil, zodat een gsm die net koppelt meteen verschijnt.
+    const t = setInterval(() => {
+      fetch('/api/gsm')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d) {
+            setSleutels(d.sleutels ?? []);
+            setAdres(d.adres ?? null);
+          }
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(t);
   }, [laad]);
 
   useEffect(() => {
