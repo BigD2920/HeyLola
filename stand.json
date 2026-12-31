@@ -1,7 +1,7 @@
 {
- "tijd": 1798685522212,
+ "tijd": 1798686425133,
  "pct": 100,
- "klaar": 14,
+ "klaar": 15,
  "totaal": 17,
  "stappen": [
   {
@@ -111,10 +111,10 @@
   },
   {
    "naam": "16: sneller en toegankelijker scherm (#597)",
-   "zin": "wordt nagekeken",
-   "p": 85,
-   "fase": 3,
-   "wie": "nemotron-vl"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "17: gegevens voor de kaartketen (#541)",
