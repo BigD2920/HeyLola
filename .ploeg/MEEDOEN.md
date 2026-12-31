@@ -48,3 +48,9 @@ Altijd: geen pull request, niets op `main` of `ploeg/samen`, niets betaalds, gee
 | 15-logfilter | Stap 15: geheimen uit de logs (#596) | niets | `server/logfilter.ts` `tests/15-logfilter.test.ts` |
 | 16-scherm | Stap 16: sneller en toegankelijker scherm (#597) | niets | `src/App.tsx` |
 | 17-kaarten | Stap 17: gegevens voor de kaartketen (#541) | niets | `src/kaartketen.ts` `tests/17-kaarten.test.ts` |
+| 18-model | Stap 18: snel standaardmodel (#613) | niets | `server/(db of ai).ts` `tests/18-model.test.ts` |
+| 19-icoon | Stap 19: eigen icoon en app-manifest (#614) | niets | `public/(icoon.svg of manifest.webmanifest)` `index.html` `tests/19-icoon.test.ts` |
+| 20-venster | Stap 20: starten als eigen venster (#614) | niets | `scripts/(start.mjs of launcher.cjs of venster.cjs)` `installer/(hey-lola.nsi of start-lola.cmd)` `.github/workflows/windows-installer.yml` `tests/20-venster.test.ts` |
+| 21-desktop | Stap 21: desktopindeling (#614) | 19-icoon | `src/(App.tsx of index.css)` |
+| 22-ketenscherm | Stap 22: kaartketen op het scherm (#541) | 17-kaarten, 21-desktop | `src/components/(WorkflowActivity of KaartKeten).tsx` `src/App.tsx` |
+| 23-antigravity | Stap 23: Antigravity op stoel 2 (#521) | 18-model | `server/(managers of lola of db of programma).ts` `tests/23-antigravity.*.(test.ts of mjs)` |
