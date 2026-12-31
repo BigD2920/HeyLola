@@ -1,5 +1,5 @@
 {
- "tijd": 1798691525253,
+ "tijd": 1798692127141,
  "pct": 100,
  "klaar": 18,
  "totaal": 21,
@@ -125,9 +125,9 @@
   },
   {
    "naam": "18: snel standaardmodel (#613)",
-   "zin": "wordt gebouwd",
+   "zin": "wordt getest",
    "p": 85,
-   "fase": 1,
+   "fase": 2,
    "wie": "gemini-licht"
   },
   {
@@ -139,10 +139,10 @@
   },
   {
    "naam": "20: starten als eigen venster (#614)",
-   "zin": "terug voor verbetering, ronde 1",
+   "zin": "wordt gebouwd",
    "p": 85,
    "fase": 1,
-   "wie": "gemini-licht"
+   "wie": "particle"
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
