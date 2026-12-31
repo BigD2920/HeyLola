@@ -23,7 +23,7 @@ export interface AiAnswer {
   latencyMs: number;
 }
 
-const TIMEOUT_MS = 45_000;
+const TIMEOUT_MS = 20_000;
 const TIJDELIJKE_FOUTEN = new Set([500, 502, 503, 504]);
 const REDEN_SLEUTEL = 'sleutel geweigerd';
 const REDEN_VERBINDING = 'geen verbinding of leeg antwoord';

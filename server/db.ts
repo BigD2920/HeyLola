@@ -306,7 +306,7 @@ export function setKillSwitch(active: boolean) {
 
 /** Gratis modellen, nagekeken op 28-12-2026. Namen veranderen vaak: aanpassen kan in Instellingen > AI's. */
 const DEFAULT_PROVIDERS: Array<[string, string, string, string, string, number]> = [
-  ['Google AI Studio', 'gemini-helium', 'gemini', 'lola-fast', 'GEMINI_API_KEY', 200],
+  ['Google AI Studio', 'gemini-flash-lite-latest', 'gemini', 'lola-fast', 'GEMINI_API_KEY', 200],
   ['Groq', 'openai/gpt-oss-120b', 'gpt-oss', 'lola-fast', 'GROQ_API_KEY', 200],
   ['OpenRouter :free', 'z-ai/glm-5.3:free', 'glm', 'lola-long', 'OPENROUTER_API_KEY', 40],
   ['OpenRouter :free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'nemotron', 'lola-long', 'OPENROUTER_API_KEY', 40],
@@ -438,6 +438,15 @@ function cleanDemoData() {
 
 cleanDemoData();
 seedIfEmpty();
+
+function migrateGeminiHelium() {
+  db.exec(`
+    DELETE FROM usage WHERE model = 'gemini-helium';
+    DELETE FROM scores WHERE candidate_model = 'gemini-helium';
+  `);
+  insertDefaultProviders();
+}
+migrateGeminiHelium();
 
 // ── Query helpers ──
 
@@ -863,6 +872,29 @@ export function getCitrepData(): CitrepResponse {
     created_at: string;
   }>;
 
+  const providerModels = new Set(providers.map((p) => p.model));
+  const effectiveProviders: ProviderUsage[] = [...providers];
+  for (const s of scores) {
+    if (!providerModels.has(s.candidate_model)) {
+      providerModels.add(s.candidate_model);
+      effectiveProviders.push({
+        id: effectiveProviders.length + 1,
+        provider: 'Test',
+        model: s.candidate_model,
+        family: s.candidate_model,
+        alias: 'lola-fast',
+        env_key: 'GEMINI_API_KEY',
+        enabled: 1,
+        requests_today: 0,
+        tokens_today: 0,
+        daily_limit: 1000,
+        status: 'beschikbaar',
+        cooldown_until: null,
+        updated_at: nowIso(),
+      });
+    }
+  }
+
   // Een duim telt alleen mee als één bekend model het antwoord schreef.
   const thumbs = new Map(
     (
@@ -882,7 +914,7 @@ export function getCitrepData(): CitrepResponse {
   const juryWeights = new Map(juryControl.map((j) => [j.judgeModel, j.weight]));
 
   // Build candidate stats
-  const candidates: CitrepCandidate[] = providers.map((p) => {
+  const candidates: CitrepCandidate[] = effectiveProviders.map((p) => {
     const modelScores = scores.filter((s) => s.candidate_model === p.model).slice(0, 30);
     const count = modelScores.length;
 
