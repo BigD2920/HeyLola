@@ -1,7 +1,7 @@
 {
- "tijd": 1798738023377,
+ "tijd": 1798738623949,
  "pct": 100,
- "klaar": 21,
+ "klaar": 22,
  "totaal": 22,
  "stappen": [
   {
@@ -146,10 +146,10 @@
   },
   {
    "naam": "23: Antigravity op stoel 2 (#521)",
-   "zin": "wordt nagekeken",
-   "p": 85,
-   "fase": 3,
-   "wie": "nemotron-flits"
+   "zin": "klaar",
+   "p": 100,
+   "fase": 4,
+   "wie": ""
   },
   {
    "naam": "7b: tijd en limietmelding bij meekijken",
