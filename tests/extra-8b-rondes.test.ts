@@ -241,3 +241,23 @@ test('het adviesgewicht uit de jury-controle verandert de score echt', () => {
   assert.equal(kandidaat.totalScore, verwachtMetGewicht);
   assert.notEqual(kandidaat.totalScore, zonderGewicht);
 });
+test('achtergrondtimer crasht niet als de database op slot zit, en probeert over 1 minuut opnieuw', async () => {
+  const gepland: Array<{ ms: number; taak: () => void }> = [];
+  const stop = startAchtergrondRondes({
+    nu: () => new Date(),
+    stand: () => {
+      throw new Error('database is locked');
+    },
+    voerRondeUit: async () => {
+      throw new Error('mag niet gebeuren');
+    },
+    plan: (ms, taak) => {
+      gepland.push({ ms, taak });
+      return { unref: () => {}, annuleer: () => {} };
+    },
+  });
+  gepland[0].taak();
+  await wachtOp(() => gepland.length >= 2);
+  assert.equal(gepland[1].ms, 60_000);
+  stop();
+});
