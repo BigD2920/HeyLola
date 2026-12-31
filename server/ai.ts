@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { appendAudit, getCitrepData, getProviders, recordUsage, setProviderCooldown } from './db.ts';
+import { appendAudit, getCitrepData, getProviders, isKillSwitchActive, recordUsage, setProviderCooldown } from './db.ts';
 import type { ProviderUsage } from '../src/types.ts';
 
 /**
@@ -23,13 +23,40 @@ export interface AiAnswer {
   latencyMs: number;
 }
 
-const TIMEOUT_MS = 45_000;
+// Alleen de proeven zetten LOLA_AI_TIMEOUT_MS, om niet 45 seconden te moeten wachten.
+const TIMEOUT_MS = Number(process.env.LOLA_AI_TIMEOUT_MS) || 45_000;
 const TIJDELIJKE_FOUTEN = new Set([500, 502, 503, 504]);
 const REDEN_SLEUTEL = 'sleutel geweigerd';
 const REDEN_VERBINDING = 'geen verbinding of leeg antwoord';
 
 /** Laatste reden van uitval per model, zodat de melding eerlijk kan zijn. */
 const laatsteReden = new Map<string, string>();
+
+/** De noodstop brak de aanroep af: geen fout van de AI, dus geen pauze en geen invaller. */
+export class NoodstopError extends Error {
+  constructor() {
+    super('NOODSTOP is actief. De lopende vraag is gestopt.');
+  }
+}
+
+/** Kijkt tijdens een aanroep of de noodstop aangaat (ook via het bestand) en breekt dan af. */
+async function metNoodstop<T>(werk: (signaal: AbortSignal) => Promise<T>): Promise<T> {
+  if (isKillSwitchActive()) throw new NoodstopError();
+  const stop = new AbortController();
+  let waker: ReturnType<typeof setInterval> | undefined;
+  const gestopt = new Promise<never>((_ok, fout) => {
+    waker = setInterval(() => {
+      if (!isKillSwitchActive()) return;
+      stop.abort();
+      fout(new NoodstopError());
+    }, 200);
+  });
+  try {
+    return await Promise.race([werk(stop.signal), gestopt]);
+  } finally {
+    clearInterval(waker);
+  }
+}
 
 class AiHttpError extends Error {
   status: number;
@@ -40,7 +67,7 @@ class AiHttpError extends Error {
   }
 }
 
-async function callOpenAiCompatible(p: ProviderUsage, req: AiRequest): Promise<string> {
+async function callOpenAiCompatible(p: ProviderUsage, req: AiRequest, stop?: AbortSignal): Promise<string> {
   const groq = p.env_key === 'GROQ_API_KEY';
   const base = groq
     ? process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1'
@@ -56,7 +83,7 @@ async function callOpenAiCompatible(p: ProviderUsage, req: AiRequest): Promise<s
         { role: 'user', content: req.input },
       ],
     }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) {
     const fout = new AiHttpError(res.status, `HTTP ${res.status}`);
@@ -83,30 +110,39 @@ function gemini(): GoogleGenAI {
   return geminiClient;
 }
 
-async function callGemini(p: ProviderUsage, req: AiRequest): Promise<string> {
-  const res = await gemini().interactions.create({
-    model: p.model,
-    input: req.input,
-    system_instruction: req.system,
-    generation_config: { thinking_level: req.thinking || 'low' },
-    store: false,
-  });
-  return res.output_text || '';
+async function callGemini(p: ProviderUsage, req: AiRequest, stop?: AbortSignal): Promise<string> {
+  // Geef je een eigen signaal mee, dan laat de SDK haar tijdslimiet vallen: daarom zit die hier in het signaal.
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  try {
+    const res = await gemini().interactions.create({
+      model: p.model,
+      input: req.input,
+      system_instruction: req.system,
+      generation_config: { thinking_level: req.thinking || 'low' },
+      store: false,
+    }, { signal: stop ? AbortSignal.any([stop, deadline]) : deadline, maxRetries: 0 });
+    return res.output_text || '';
+  } catch (err) {
+    if (deadline.aborted) throw new DOMException('tijdslimiet', 'TimeoutError');
+    throw err;
+  }
 }
 
 /** Eén herkansing na een korte pauze bij een tijdelijke serverfout (500, 502, 503, 504). */
 async function metHerkansing(
-  call: (p: ProviderUsage, req: AiRequest) => Promise<string>,
+  call: (p: ProviderUsage, req: AiRequest, stop?: AbortSignal) => Promise<string>,
   p: ProviderUsage,
   req: AiRequest,
+  stop: AbortSignal,
 ): Promise<string> {
   try {
-    return await call(p, req);
+    return await call(p, req, stop);
   } catch (err) {
     const status = (err as { status?: number }).status;
     if (status !== undefined && TIJDELIJKE_FOUTEN.has(status)) {
       await new Promise((klaar) => setTimeout(klaar, 1000));
-      return call(p, req);
+      if (stop.aborted) throw new NoodstopError();
+      return call(p, req, stop);
     }
     throw err;
   }
@@ -150,12 +186,24 @@ export async function askModel(p: ProviderUsage, req: AiRequest): Promise<AiAnsw
   const system = req.json ? `${req.system}\nAntwoord met precies één JSON-object, zonder andere tekst.` : req.system;
   try {
     const call = p.env_key === 'GEMINI_API_KEY' ? callGemini : callOpenAiCompatible;
-    const text = (await metHerkansing(call, p, { ...req, system })).trim();
+    const text = (await metNoodstop((stop) => metHerkansing(call, p, { ...req, system }, stop))).trim();
     if (!text) throw new Error('leeg antwoord');
     recordUsage(p.model, req.input.length + system.length, text.length);
     laatsteReden.delete(p.model);
     return { text, model: p.model, family: p.family, provider: p.provider, latencyMs: Date.now() - t0 };
   } catch (err) {
+    if (err instanceof NoodstopError || isKillSwitchActive()) throw new NoodstopError();
+    // Valt het netwerk weg, dan ligt het niet aan de AI: niet op pauze zetten en niet meetellen,
+    // zodat opnieuw proberen lukt zodra het net terug is.
+    const verbroken =
+      (err as { status?: number }).status === undefined &&
+      !/timeout/i.test((err as Error).name) &&
+      (err instanceof TypeError || /connection/i.test((err as Error).name));
+    if (verbroken) {
+      laatsteReden.set(p.model, REDEN_VERBINDING);
+      appendAudit('ai_fout', p.model, 'OVERGESLAGEN', REDEN_VERBINDING);
+      throw new Error(`${p.model}: ${REDEN_VERBINDING}`);
+    }
     recordUsage(p.model, 0, 0);
     const status = (err as { status?: number }).status;
     const reason =
@@ -186,6 +234,7 @@ export async function askFirst(list: ProviderUsage[], req: AiRequest): Promise<A
     try {
       return await askModel(p, req);
     } catch (err) {
+      if (err instanceof NoodstopError) throw err;
       errors.push((err as Error).message);
     }
   }
