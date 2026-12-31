@@ -6,6 +6,8 @@ import {
   echteStappen,
   heeftAnimatie,
   normaliseerWorkflowWeergave,
+  tijdlijnRijen,
+  weergaveTabLabel,
 } from '../src/workflow-weergave.ts';
 import type { WorkflowStep } from '../src/types.ts';
 
@@ -74,10 +76,30 @@ test('heeftAnimatie zet animatie volledig uit wanneer Minder beweging aan staat'
   assert.equal(heeftAnimatie('approval', true), false);
 });
 
-test('WORKFLOW_WEERGAVE_OPTIES bevat de drie weergaven met kaartketen als actieve eerste weergave', () => {
+test('WORKFLOW_WEERGAVE_OPTIES bevat de drie weergaven met kaartketen en tijdlijn actief', () => {
   assert.deepEqual(
     WORKFLOW_WEERGAVE_OPTIES.map((o) => o.id),
     ['kaartketen', 'cirkel', 'tijdlijn']
   );
   assert.equal(WORKFLOW_WEERGAVE_OPTIES.find((o) => o.id === 'kaartketen')?.beschikbaar, true);
+  assert.equal(WORKFLOW_WEERGAVE_OPTIES.find((o) => o.id === 'tijdlijn')?.beschikbaar, true);
+});
+
+test('tijdlijnRijen berekent relatieve duur alleen voor echte stappen zonder lege rijen', () => {
+  const rijen = tijdlijnRijen([
+    maakStap({ id: '1', column: 'Router', who: 'Lola', label: 'Route gekozen', durationMs: 100 }),
+    maakStap({ id: '2', column: 'Werkers', who: 'Kilo', label: 'Code geschreven', durationMs: 300 }),
+    maakStap({ id: '3', column: 'Controle', who: '', label: '', durationMs: 50 }),
+  ]);
+  assert.equal(rijen.length, 2);
+  assert.equal(rijen[0].aandeelPct, 25);
+  assert.equal(rijen[1].aandeelPct, 75);
+  assert.equal(rijen[0].totaalMs, 400);
+  assert.deepEqual(tijdlijnRijen([]), []);
+});
+
+test('weergaveTabLabel geeft het juiste Nederlandse tablabel terug', () => {
+  assert.equal(weergaveTabLabel('kaartketen'), 'Kaartketen');
+  assert.equal(weergaveTabLabel('tijdlijn'), 'Tijdlijn');
+  assert.equal(weergaveTabLabel('cirkel'), 'Cirkel');
 });

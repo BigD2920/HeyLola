@@ -277,7 +277,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <div className="font-semibold text-sm">Werkstroom-weergave</div>
                 <p className="text-xs" style={{ color: 'var(--lola-text-muted)' }}>
-                  Kies hoe de activiteitenbalk echte stappen toont. Cirkel en Tijdlijn volgen in aparte PR's.
+                  Kies hoe de activiteitenbalk echte stappen toont. Cirkel volgt in een aparte PR.
                 </p>
               </div>
               <div role="radiogroup" aria-label="Werkstroom-weergave" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
