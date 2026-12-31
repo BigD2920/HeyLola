@@ -80,3 +80,30 @@ test('stem verdwenen: valt terug op een andere Nederlandse stem met melding', ()
   assert.equal(keuze.stem?.id, 'ms-colette');
   assert.match(keuze.melding ?? '', /niet meer beschikbaar/);
 });
+
+test('spraak-toestemming: alleen kort ja of nee binnen 5 minuten en terwijl Lola stil is', async () => {
+  const { beslisSpraakToestemming, TOESTEMMING_VENSTER_MS } = await import('../src/spraak.ts');
+  const start = 1_700_000_000_000;
+
+  assert.equal(beslisSpraakToestemming('Ja!', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 5000 }), 'approved');
+  assert.equal(beslisSpraakToestemming('ja lola', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 5000 }), 'approved');
+  assert.equal(beslisSpraakToestemming('Nee, niet doen', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 5000 }), null);
+  assert.equal(beslisSpraakToestemming('Nee!', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 5000 }), 'rejected');
+  assert.equal(beslisSpraakToestemming('niet doen', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 5000 }), 'rejected');
+
+  // Echo-beveiliging: terwijl Lola praat mag niets goed- of afgekeurd worden
+  assert.equal(beslisSpraakToestemming('ja', { lolaPraat: true, gevraagdOpMs: start, nuMs: start + 1000 }), null);
+  assert.equal(beslisSpraakToestemming('nee', { lolaPraat: true, gevraagdOpMs: start, nuMs: start + 1000 }), null);
+
+  // Na 5 minuten vervalt spraak-toestemming
+  assert.equal(
+    beslisSpraakToestemming('ja', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + TOESTEMMING_VENSTER_MS + 1 }),
+    null,
+  );
+  assert.equal(beslisSpraakToestemming('ja', { lolaPraat: false, gevraagdOpMs: null, nuMs: start }), null);
+
+  // Twijfel of gewone zinnen keuren nooit per ongeluk goed
+  assert.equal(beslisSpraakToestemming('ja maar wacht even', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 2000 }), null);
+  assert.equal(beslisSpraakToestemming('misschien later', { lolaPraat: false, gevraagdOpMs: start, nuMs: start + 2000 }), null);
+});
+

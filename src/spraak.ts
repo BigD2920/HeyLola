@@ -76,3 +76,36 @@ export function beslisMicrofoonFout(fout: string | null | undefined): string | n
 export function kiesSpraakStem(stemmen: BrowserStem[], bewaardeId: string | null | undefined): StemKeuze {
   return kiesStem(stemmen, bewaardeId);
 }
+
+/** Na 5 minuten vervalt spraak-toestemming: dan moet je op het scherm klikken. */
+export const TOESTEMMING_VENSTER_MS = 5 * 60 * 1000;
+
+export type SpraakToestemming = 'approved' | 'rejected' | null;
+
+const JA_WOORDEN = new Set(['ja', 'ja doe maar', 'ja graag', 'akkoord', 'goed', 'prima', 'ja lola']);
+const NEE_WOORDEN = new Set(['nee', 'neen', 'niet doen', 'afwijzen', 'annuleer', 'annuleren', 'nee lola', 'neen lola']);
+
+/**
+ * Bepaalt of een gesproken zin een open toestemmingsvraag mag goedkeuren of afwijzen.
+ * - Nooit zolang Lola zelf nog praat (voorkomt dat haar eigen stem goedkeurt).
+ * - Alleen binnen 5 minuten nadat de vraag is gesteld.
+ * - Alleen bij een kort, ondubbelzinnig "ja" of "nee"; twijfel of langere zinnen geven null.
+ */
+export function beslisSpraakToestemming(
+  herkend: string,
+  opties: { lolaPraat: boolean; gevraagdOpMs: number | null; nuMs?: number; vensterMs?: number },
+): SpraakToestemming {
+  if (opties.lolaPraat) return null;
+  if (opties.gevraagdOpMs === null || !Number.isFinite(opties.gevraagdOpMs)) return null;
+  const nu = opties.nuMs ?? Date.now();
+  const venster = opties.vensterMs ?? TOESTEMMING_VENSTER_MS;
+  const verstreken = nu - opties.gevraagdOpMs;
+  if (verstreken < 0 || verstreken > venster) return null;
+
+  const tekst = normaliseer(schoon(herkend));
+  if (!tekst) return null;
+  if (JA_WOORDEN.has(tekst)) return 'approved';
+  if (NEE_WOORDEN.has(tekst)) return 'rejected';
+  return null;
+}
+

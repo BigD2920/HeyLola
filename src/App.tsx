@@ -40,7 +40,7 @@ import type {
   WorkflowStep,
 } from './types';
 import { kiesStem, nederlandseStemmen, voorlezen, type BrowserStem } from './stemmen';
-import { beslisHerkenning, beslisMicrofoonFout, moetZwijgen } from './spraak';
+import { beslisHerkenning, beslisMicrofoonFout, beslisSpraakToestemming, moetZwijgen } from './spraak';
 import { applyThemeToDocument } from './themes/themes';
 import { KeeshondMascot, VoiceWaveBars, getMascotLabel } from './components/KeeshondMascot';
 import { NoodstopScreen } from './components/NoodstopScreen';
@@ -465,6 +465,8 @@ export default function App() {
     setIsListening(false);
   }, []);
 
+  const voiceApprovalRef = useRef<(tekst: string) => boolean>(() => false);
+
   const startListening = useCallback(() => {
     if (killSwitch) return;
     // Interrupting Lola speaking stops audio immediately
@@ -500,7 +502,7 @@ export default function App() {
         silenceTimerRef.current = window.setTimeout(() => {
           const finalText = transcriptBufferRef.current.trim();
           stopListening();
-          if (finalText) {
+          if (finalText && !voiceApprovalRef.current(finalText)) {
             sendMessage(finalText);
           }
         }, settings.pauseMs || 1200);
@@ -529,7 +531,7 @@ export default function App() {
     if (isListening) {
       const pending = transcriptBufferRef.current.trim();
       stopListening();
-      if (pending) sendMessage(pending);
+      if (pending && !voiceApprovalRef.current(pending)) sendMessage(pending);
     } else {
       startListening();
     }
@@ -548,7 +550,13 @@ export default function App() {
   // ── Waakwoord "Hey Lola": luistert zolang de schakelaar aan staat, ook om Lola te onderbreken ──
   const wakeActive = settings.wakeWordEnabled && !killSwitch && !isListening && !isSending;
   const wakeHandlerRef = useRef<(rest: string) => void>(() => {});
-  wakeHandlerRef.current = (rest) => (rest ? sendMessage(rest) : startListening());
+  wakeHandlerRef.current = (rest) => {
+    if (!rest) {
+      startListening();
+      return;
+    }
+    if (!voiceApprovalRef.current(rest)) sendMessage(rest);
+  };
 
   useEffect(() => {
     if (!wakeActive) return;
@@ -693,6 +701,36 @@ export default function App() {
     } finally {
       setApprovalBusy(false);
     }
+  };
+
+  const announcedApprovalsRef = useRef<Set<number>>(new Set());
+  const approvalPromptAtRef = useRef<Record<number, number>>({});
+
+  useEffect(() => {
+    if (killSwitch || pendingApprovals.length === 0) return;
+    const nieuw = pendingApprovals.find((a) => !announcedApprovalsRef.current.has(a.id));
+    if (!nieuw) return;
+    announcedApprovalsRef.current.add(nieuw.id);
+    approvalPromptAtRef.current[nieuw.id] = Date.now();
+    if (settings.ttsEnabled) {
+      speakText(`Toestemming nodig: ${nieuw.title}. Zeg ja of nee, of klik op het scherm.`);
+    }
+  }, [killSwitch, pendingApprovals, settings.ttsEnabled, speakText]);
+
+  voiceApprovalRef.current = (tekst: string): boolean => {
+    if (killSwitch || approvalBusy || pendingApprovals.length !== 1) return false;
+    const appr = pendingApprovals[0];
+    const gevraagdOpMs =
+      approvalPromptAtRef.current[appr.id] ?? (Number.isFinite(Date.parse(appr.created_at)) ? Date.parse(appr.created_at) : null);
+    const besluit = beslisSpraakToestemming(tekst, {
+      lolaPraat: isSpeakingRef.current,
+      gevraagdOpMs,
+    });
+    if (!besluit) return false;
+    setInput('');
+    setVoiceNotice(besluit === 'approved' ? `Via spraak goedgekeurd: ${appr.title}` : `Via spraak afgewezen: ${appr.title}`);
+    void handleDecideApproval(appr.id, besluit);
+    return true;
   };
 
   const handleThumb = async (messageId: number, thumb: 1 | -1) => {
