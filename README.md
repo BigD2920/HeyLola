@@ -15,6 +15,10 @@ Praten werkt in Chrome of Edge. Sluit het zwarte venster om Lola te stoppen.
 
 Tijdens het bouwen: `npm run dev`. Nakijken: `npm run lint`, `npm test`, `npm run build`.
 
+## Op je gsm
+
+Zet `HOST=0.0.0.0` in `.env` en start Hey Lola opnieuw. Ga op de pc naar Instellingen → 9. Algemeen → Gsm → **Koppel gsm**. Open op de gsm het adres dat er staat (eindigt op `/gsm`) en vul de code in. De gsm krijgt een eigen sleutel; je trekt hem in via de knop **Intrekken**. Zonder koppeling weigert de server elk verzoek van de gsm, ook de noodstop. Dit werkt alleen op je eigen wifi; zet Lola nooit open naar internet. De microfoon van de gsm werkt in een browser alleen via https; dat is nog niet gebouwd.
+
 ## Installer (Windows)
 
 De workflow **Windows installer** (`.github/workflows/windows-installer.yml`) bouwt `HeyLola-Setup-0.1.0.exe`. Dat is een per-gebruiker installer zonder beheerdersrechten. Hij installeert in `%LOCALAPPDATA%\Programs\HeyLola` en maakt snelkoppelingen op het bureaublad en in het startmenu. Je eigen `.env` en gegevens komen in `%APPDATA%\HeyLola`. De installer bevat Node zelf, dus je hebt geen Node op de pc nodig. Downloaden: GitHub → Actions → Windows installer → artifact `HeyLola-Setup`. Bouwen kan alleen op Windows (GitHub Actions); de installer is nog niet op een gewone Windows-pc getest.
@@ -37,6 +41,7 @@ De workflow **Windows installer** (`.github/workflows/windows-installer.yml`) bo
 | Meekijken (Workflow: wie doet wat / waar wacht je op) | Gebouwd en getest: rustige lijst uit de tabel taken en de AI-limieten, met stand, duur, wie/nakijken en wat op je wacht; Lola antwoordt in hoogstens drie zinnen zonder AI-aanroep |
 | Windows-installer | Gebouwd door de workflow Windows installer; installeert per gebruiker zonder beheerdersrechten. Getest op een Windows-machine van GitHub, nog niet op een gewone pc |
 | Apps (tabblad Apps) | Gebouwd en getest: lijst uit de tabel apps met StudyBuddy bovenaan, starten alleen op id zonder shell (.exe, .cmd, .lnk, .html of https:// en http://localhost), toevoegen of wijzigen vraagt eerst een klik. "Open StudyBuddy" of "Start StudyBuddy" in het gesprek; bij twee gelijke namen vraagt Lola welke. |
+| Gsm | Gebouwd en getest: koppelen met een eenmalige code van 6 cijfers (5 minuten geldig), een eigen sleutel per gsm, intrekken op de pc en na 5 foute codes een kwartier pauze. Zonder koppeling antwoordt de server op de gsm niets, ook niet op de noodstop. Alleen op je eigen wifi, met `HOST=0.0.0.0`. Praten via de microfoon van de gsm vraagt https; dat is nog niet gebouwd. Niet op een echte gsm getest |
 | Skills | Nog niet. De knoppen staan uit |
 
 ## Hoe het in elkaar zit
