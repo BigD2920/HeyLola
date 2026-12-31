@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Mic,
   MicOff,
@@ -18,6 +18,7 @@ import {
   Volume2,
   ListChecks,
   AppWindow,
+  ArrowLeft,
 } from 'lucide-react';
 import type {
   AppInvoer,
@@ -47,7 +48,9 @@ import { ApprovalCard } from './components/ApprovalCard';
 import { WorkflowActivity } from './components/WorkflowActivity';
 import { TakenLijst } from './components/TakenLijst';
 import { maakMeekijkenLijst, type MeekijkenLijst } from './meekijken';
-import { SettingsView, type SettingsTab } from './components/SettingsView';
+import { type SettingsTab } from './components/SettingsView';
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const AgentsCitrepView = lazy(() => import('./components/AgentsCitrepView').then((m) => ({ default: m.AgentsCitrepView })));
 import { SessionsView } from './components/SessionsView';
 import { AppsView } from './components/AppsView';
 
@@ -1067,7 +1070,7 @@ export default function App() {
 
             {/* CHAT STREAM */}
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-              <div className="max-w-3xl mx-auto space-y-4">
+              <div className="max-w-3xl mx-auto space-y-4" aria-live="polite">
                 {messages.map((msg) => {
                   const isUser = msg.role === 'user';
                   const hasMore = !isUser && msg.content.length > msg.short_content.length + 10;
@@ -1422,39 +1425,65 @@ export default function App() {
           </div>
         )}
 
-        {view === 'instellingen' && (
+        {view === 'instellingen' && settingsTab === 'agents' && (
           <div className="flex-1 overflow-y-auto">
-            <SettingsView
-              activeTab={settingsTab}
-              onTabChange={setSettingsTab}
-              settings={settings}
-              onUpdateSettings={handleUpdateSettings}
-              onPreviewTheme={setPreviewThemeId}
-              providers={providers}
-              onToggleProvider={handleToggleProvider}
-              onAddProvider={handleAddProvider}
-              managers={managers}
-              citrep={citrep}
-              onRunCitrepRound={handleRunCitrepRound}
-              runningCitrepRound={runningCitrepRound}
-              citrepError={citrepError}
-              autostart={autostart}
-              onToggleAutostart={handleToggleAutostart}
-              memories={memories}
-              onAddMemory={handleAddMemory}
-              onDeleteMemory={handleDeleteMemory}
-              approvals={approvals}
-              auditLogs={auditLogs}
-              onTriggerNoodstop={() => handleToggleKillSwitch(true)}
-              onTestSpeak={() => speakText('Ja, ik luister.')}
-              stemmen={nederlandseLijst}
-              gekozenStemId={stemKeuze.stem?.id ?? null}
-              stemMelding={browserStemmen.length > 0 ? stemKeuze.melding : null}
-              onKiesStem={(id) => handleUpdateSettings({ voiceId: id })}
-              onLuisterStem={(id) => speakText('Hallo, ik ben Lola. Zo klinkt deze stem.', id)}
-              taken={lolaTaken}
-              onStopTaak={handleStopTaak}
-            />
+            <Suspense fallback={<div className="p-6 text-sm" style={{ color: 'var(--lola-text-muted)' }}>Even geduld...</div>}>
+              <div className="max-w-5xl mx-auto w-full px-4 py-6 space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('thema')}
+                  className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--lola-accent)' }}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Terug naar instellingen</span>
+                </button>
+                <AgentsCitrepView
+                  citrep={citrep}
+                  onRunRound={handleRunCitrepRound}
+                  runningRound={runningCitrepRound}
+                  error={citrepError}
+                />
+              </div>
+            </Suspense>
+          </div>
+        )}
+
+        {view === 'instellingen' && settingsTab !== 'agents' && (
+          <div className="flex-1 overflow-y-auto">
+            <Suspense fallback={<div className="p-6 text-sm" style={{ color: 'var(--lola-text-muted)' }}>Even geduld...</div>}>
+              <SettingsView
+                activeTab={settingsTab}
+                onTabChange={setSettingsTab}
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+                onPreviewTheme={setPreviewThemeId}
+                providers={providers}
+                onToggleProvider={handleToggleProvider}
+                onAddProvider={handleAddProvider}
+                managers={managers}
+                citrep={citrep}
+                onRunCitrepRound={handleRunCitrepRound}
+                runningCitrepRound={runningCitrepRound}
+                citrepError={citrepError}
+                autostart={autostart}
+                onToggleAutostart={handleToggleAutostart}
+                memories={memories}
+                onAddMemory={handleAddMemory}
+                onDeleteMemory={handleDeleteMemory}
+                approvals={approvals}
+                auditLogs={auditLogs}
+                onTriggerNoodstop={() => handleToggleKillSwitch(true)}
+                onTestSpeak={() => speakText('Ja, ik luister.')}
+                stemmen={nederlandseLijst}
+                gekozenStemId={stemKeuze.stem?.id ?? null}
+                stemMelding={browserStemmen.length > 0 ? stemKeuze.melding : null}
+                onKiesStem={(id) => handleUpdateSettings({ voiceId: id })}
+                onLuisterStem={(id) => speakText('Hallo, ik ben Lola. Zo klinkt deze stem.', id)}
+                taken={lolaTaken}
+                onStopTaak={handleStopTaak}
+              />
+            </Suspense>
           </div>
         )}
       </main>
