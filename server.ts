@@ -2,7 +2,6 @@ import { foutAfhandeling, vangAsync } from './server/fouten';
 import { schoon } from './server/logfilter';
 import 'dotenv/config';
 import express from 'express';
-import os from 'node:os';
 import path from 'node:path';
 import {
   appendAudit,
@@ -33,6 +32,8 @@ import { handleChatTurn, meekijkenGegevens, runCitrepEvaluationRound, taakKoppel
 import { getAutostart, setAutostart } from './server/autostart.ts';
 import { appsKoppeling } from './server/apps.ts';
 import * as gsm from './server/gsm.ts';
+import * as tls from './server/tls.ts';
+import { DATA_DIR } from './server/db.ts';
 import type { LolaSettings, RouteType } from './src/types.ts';
 
 const isGetal = (w: unknown): w is number => typeof w === 'number' && Number.isFinite(w);
@@ -175,6 +176,9 @@ async function startServer() {
     const foreignOrigin = !inAiStudio && origin !== undefined && origin.replace(/^https?:\/\//, '') !== host;
     if (foreignHost || foreignOrigin) return res.status(403).json({ error: 'Niet toegestaan vanaf deze plek.' });
     const vanDePc = localOnly || gsm.isLokaalAdres(req.socket.remoteAddress);
+    if (!vanDePc && !inAiStudio && tlsActief && !req.secure) {
+      return res.status(403).json({ error: `Gebruik https://${lanIp()}:${TLS_POORT} (aanvaard eerst de waarschuwing van je browser).` });
+    }
     if (!vanDePc && !inAiStudio && req.path !== '/gsm/koppel' && !gsm.isGeldigeSleutel(gsm.sleutelUitVerzoek(req.headers))) {
       return res.status(401).json({ error: 'Deze gsm is niet gekoppeld. Open /gsm op de gsm en vul de code van de pc in.' });
     }
@@ -182,15 +186,21 @@ async function startServer() {
   });
 
   const isPcVerzoek = (req: express.Request) => localOnly || gsm.isLokaalAdres(req.socket.remoteAddress);
+  // Alleen op de eigen wifi (HOST niet lokaal). De gsm gebruikt https, zodat ook de
+  // microfoon van de gsm-browser werkt; http blijft bestaan voor de pc zelf.
+  const lanModus = !localOnly && !inAiStudio;
+  const TLS_POORT = Number(process.env.GSM_TLS_PORT) || PORT + 1;
+  let tlsActief = false;
+  const lanIp = (): string | null => (lanModus ? tls.lanIpv4()[0] ?? null : null);
   const lanAdres = (): string | null => {
-    if (localOnly || inAiStudio) return null;
-    for (const lijst of Object.values(os.networkInterfaces())) {
-      for (const i of lijst ?? []) {
-        if (i.family === 'IPv4' && !i.internal) return `http://${i.address}:${PORT}`;
-      }
-    }
-    return null;
+    const ip = lanIp();
+    return ip ? `http://${ip}:${PORT}` : null;
   };
+  const httpsAdres = (): string | null => {
+    const ip = lanIp();
+    return ip && tlsActief ? `https://${ip}:${TLS_POORT}` : null;
+  };
+  const koppelAdres = (): string | null => httpsAdres() ?? lanAdres();
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -624,14 +634,14 @@ async function startServer() {
   // gebruikt alleen POST /api/gsm/koppel en de pagina /gsm. ──
   app.get('/api/gsm', (req, res) => {
     if (!isPcVerzoek(req)) return res.status(403).json({ error: 'Alleen op de pc.' });
-    res.json({ sleutels: gsm.lijstSleutels(), adres: lanAdres() });
+    res.json({ sleutels: gsm.lijstSleutels(), adres: koppelAdres() });
   });
 
   app.post('/api/gsm/code', (req, res) => {
     if (!isPcVerzoek(req)) return res.status(403).json({ error: 'Alleen op de pc.' });
     const code = gsm.maakCode();
     appendAudit('gsm_code', 'gebruiker', 'OK', 'Koppelcode voor gsm gemaakt');
-    res.json({ code, seconden: Math.round(gsm.CODE_GELDIG_MS / 1000), adres: lanAdres() });
+    res.json({ code, seconden: Math.round(gsm.CODE_GELDIG_MS / 1000), adres: koppelAdres() });
   });
 
   app.delete('/api/gsm/sleutel/:id', (req, res) => {
@@ -649,11 +659,15 @@ async function startServer() {
       return res.status(uitkomst.soort === 'pauze' ? 429 : 403).json({ error: uitkomst.bericht, soort: uitkomst.soort });
     }
     appendAudit('gsm_koppelen', 'gsm', 'OK', `Gsm gekoppeld: ${uitkomst.naam}`);
-    res.setHeader('Set-Cookie', `lola_gsm=${uitkomst.sleutel}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${365 * 24 * 3600}`);
+    const beveiligd = req.secure ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `lola_gsm=${uitkomst.sleutel}; HttpOnly; SameSite=Strict; Path=/${beveiligd}; Max-Age=${365 * 24 * 3600}`);
     res.json({ ok: true, naam: uitkomst.naam });
   });
 
-  app.get('/gsm', (_req, res) => {
+  app.get('/gsm', (req, res) => {
+    if (tlsActief && !req.secure && !isPcVerzoek(req) && httpsAdres()) {
+      return res.redirect(302, `${httpsAdres()}/gsm`);
+    }
     res.type('html').send(gsm.gsmPagina());
   });
 
@@ -694,9 +708,21 @@ async function startServer() {
 
   taakKoppeling.start();
 
+  let httpsServer: import('node:https').Server | null = null;
+  if (lanModus && lanIp()) {
+    try {
+      const materiaal = await tls.laadOfMaakCertificaat(path.join(DATA_DIR, 'tls'), tls.lanIpv4());
+      httpsServer = await tls.startHttps(app, TLS_POORT, HOST, materiaal);
+      tlsActief = true;
+      console.log(`Gsm met https: ${httpsAdres()}/gsm (eigen certificaat)`);
+    } catch (e) {
+      console.log(`https voor de gsm startte niet: ${e instanceof Error ? e.message : 'fout'}. De gsm kan alleen via http koppelen.`);
+    }
+  }
+
   const server = app.listen(PORT, HOST, () => {
     console.log(`Hey Lola draait op http://${localOnly ? 'localhost' : HOST}:${PORT}`);
-    const lan = lanAdres();
+    const lan = koppelAdres();
     if (lan) console.log(`Voor een gekoppelde gsm: ${lan}/gsm`);
   });
   server.on('error', (err: NodeJS.ErrnoException) => {
@@ -717,6 +743,7 @@ async function startServer() {
   const sluitAf = () => {
     taakKoppeling.stop();
     stopAchtergrond();
+    httpsServer?.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
   };

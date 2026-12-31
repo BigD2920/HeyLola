@@ -23,7 +23,7 @@ import { lokaleDag } from './rondes.ts';
 import { Taken } from './taken.ts';
 import type { RondeStand } from './rondes.ts';
 
-const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
+export const DATA_DIR = path.resolve(process.env.LOLA_DATA_DIR || path.join(process.cwd(), 'data'));
 const DB_PATH = path.join(DATA_DIR, 'lola.db');
 const MEMORY_MD_PATH = path.join(DATA_DIR, 'memory.md');
 const AUDIT_LOG_PATH = path.join(DATA_DIR, 'audit.log');
