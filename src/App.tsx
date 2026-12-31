@@ -1300,6 +1300,8 @@ export default function App() {
               tasks={tasks}
               viewMode={activityViewMode}
               onViewModeChange={setActivityViewMode}
+              workflowView={settings.workflowView}
+              reducedMotion={settings.reducedMotion}
               activeTaskId={activeTaskId}
               onSelectTask={setActiveTaskId}
               selectedStep={selectedStep}

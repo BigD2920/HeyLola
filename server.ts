@@ -60,6 +60,12 @@ function keurInstellingen(
       uit[veld] = bron[veld];
     }
   }
+  if ('workflowView' in bron) {
+    if (bron.workflowView !== 'kaartketen' && bron.workflowView !== 'cirkel' && bron.workflowView !== 'tijdlijn') {
+      return fout('workflowView', 'moet kaartketen, cirkel of tijdlijn zijn');
+    }
+    uit.workflowView = bron.workflowView;
+  }
   if ('voiceSpeed' in bron) {
     if (!isGetal(bron.voiceSpeed) || bron.voiceSpeed < 0.5 || bron.voiceSpeed > 2) {
       return fout('voiceSpeed', 'moet een getal tussen 0,5 en 2 zijn');
